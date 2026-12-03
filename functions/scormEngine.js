@@ -454,6 +454,105 @@
         return { solved: false, reason: 'theory_or_submit_slide' };
     }
 
+    /* 4B. AUTO-ADVANCE TO NEXT QUESTION SLIDE (leaf MỤC LỤC treeitem or #next button) */
+    function getLeafOutlineItems() {
+        return Array.from(document.querySelectorAll('li[role="treeitem"]')).filter(li => {
+            if (li.querySelector('li[role="treeitem"]')) return false; // skip collapsible parent section <li>
+            const t = String(li.querySelector('.cs-listitem')?.innerText || li.innerText || li.textContent || '').split('\n')[0].trim();
+            return !!t && !/^phần\s+[ivx]+/i.test(t);
+        });
+    }
+
+    function findActiveOutlineIndex(leafItems) {
+        const curSid = getActiveStorylineSlideId();
+        // 1. Direct active/selected class or aria attribute on leaf treeitem
+        let idx = leafItems.findIndex(li =>
+            li.getAttribute('aria-selected') === 'true' ||
+            li.getAttribute('aria-current') === 'page' ||
+            li.classList.contains('cs-selected') ||
+            !!li.querySelector('.cs-selected, .selected, [aria-selected="true"], [aria-current="page"]')
+        );
+        if (idx >= 0) return idx;
+        // 2. Match via outlineSlides title from frame.js
+        if (curSid && outlineSlides.length > 0) {
+            const matchMeta = outlineSlides.find(x => x.id === curSid);
+            if (matchMeta?.title) {
+                idx = leafItems.findIndex(li => {
+                    const t = String(li.querySelector('.cs-listitem')?.innerText || li.innerText || '').split('\n')[0].trim();
+                    return t === matchMeta.title;
+                });
+                if (idx >= 0) return idx;
+            }
+        }
+        // 3. Match via #slide-label ("slide: Câu 1")
+        const lbl = String(document.getElementById('slide-label')?.textContent || '').replace(/^slide:\s*/i, '').trim();
+        if (lbl) {
+            idx = leafItems.findIndex(li => {
+                const t = String(li.querySelector('.cs-listitem')?.innerText || li.innerText || '').split('\n')[0].trim();
+                return t === lbl;
+            });
+            if (idx >= 0) return idx;
+        }
+        return -1;
+    }
+
+    async function clickStorylineSubmitButtonOnCurrentSlide() {
+        const subSlideId = getActiveStorylineSlideId();
+        let subSlideJson = subSlideId ? slideDataCache.get(subSlideId) : null;
+        if (subSlideId && !subSlideJson) subSlideJson = await fetchStorylineJson(`html5/data/js/${subSlideId}.js`);
+        let submitModelId = '';
+        const baseObjs = subSlideJson?.slideLayers?.[0]?.objects || subSlideJson?.objects || [];
+        for (const o of baseObjs) {
+            const evStr = JSON.stringify(o?.events || []);
+            if (o?.id && evStr.includes('show_slidelayer') && !evStr.includes('reset_player') && !evStr.includes('close_player')) {
+                submitModelId = String(o.id);
+                break;
+            }
+        }
+        if (submitModelId) {
+            await waitForStorylineControl(submitModelId, 1200);
+            return clickStorylineModel(submitModelId);
+        }
+        const subBtn =
+            document.querySelector('button.acc-shadow-el.acc-button[id^="acc-"]') ||
+            document.querySelector('[data-acc-text*="Nộp"], [data-acc-text*="NỘP"], [aria-label*="Nộp"]');
+        if (subBtn) {
+            subBtn.focus?.();
+            subBtn.click();
+            return true;
+        }
+        return false;
+    }
+
+    async function advanceToNextStorylineSlide(allowAutoSubmit = false) {
+        const leafItems = getLeafOutlineItems();
+        if (leafItems.length > 0) {
+            const curIdx = findActiveOutlineIndex(leafItems);
+            const nextIdx = curIdx >= 0 ? curIdx + 1 : 0;
+            if (nextIdx >= 0 && nextIdx < leafItems.length) {
+                const li = leafItems[nextIdx];
+                const txt = String(li.querySelector('.cs-listitem')?.innerText || li.innerText || li.textContent || '').split('\n')[0].trim();
+                const isSub = /nộp bài|submit|kết quả/i.test(txt);
+                const clickTarget = li.querySelector('.cs-listitem, .list-item-link, a, button') || li;
+                clickTarget.click();
+                VNEDU.appendLog(`[SCORM Auto-Next] Chuyển sang: ${txt}`);
+                if (isSub && allowAutoSubmit && VNEDU.features.autoSubmit) {
+                    await VNEDU.delay(850);
+                    await clickStorylineSubmitButtonOnCurrentSlide();
+                }
+                return { advanced: true, target: txt, isSubmit: isSub };
+            }
+            return { advanced: false, reason: 'end_of_outline' };
+        }
+        const nextBtn = document.getElementById('next');
+        if (nextBtn && !nextBtn.disabled && nextBtn.getAttribute('aria-disabled') !== 'true') {
+            nextBtn.click();
+            VNEDU.appendLog('[SCORM Auto-Next] Bấm nút #next sang slide kế tiếp.');
+            return { advanced: true, target: '#next', isSubmit: false };
+        }
+        return { advanced: false, reason: 'no_next_control' };
+    }
+
     /* 5. COMPLETE / SKIP ENTIRE SCORM 2004 LESSON (WORKS FOR BOTH THEORY & PRACTICE!) */
     function findScorm2004Api(w) {
         let cur = w;
@@ -542,31 +641,7 @@
                     const clickTarget = submitItem.querySelector('.cs-listitem, .list-item-link, a, button') || submitItem;
                     clickTarget.click();
                     await VNEDU.delay(850);
-                    // Identify the exact submit button from the NỘP BÀI slide's Base Layer AST (never click reset_player/close_player!)
-                    const subSlideId = getActiveStorylineSlideId();
-                    let subSlideJson = subSlideId ? slideDataCache.get(subSlideId) : null;
-                    if (subSlideId && !subSlideJson) subSlideJson = await fetchStorylineJson(`html5/data/js/${subSlideId}.js`);
-                    let submitModelId = '';
-                    const baseObjs = subSlideJson?.slideLayers?.[0]?.objects || subSlideJson?.objects || [];
-                    for (const o of baseObjs) {
-                        const evStr = JSON.stringify(o?.events || []);
-                        if (o?.id && evStr.includes('show_slidelayer') && !evStr.includes('reset_player') && !evStr.includes('close_player')) {
-                            submitModelId = String(o.id);
-                            break;
-                        }
-                    }
-                    if (submitModelId) {
-                        await waitForStorylineControl(submitModelId, 1200);
-                        clickStorylineModel(submitModelId);
-                    } else {
-                        const subBtn =
-                            document.querySelector('button.acc-shadow-el.acc-button[id^="acc-"]') ||
-                            document.querySelector('[data-acc-text*="Nộp"], [data-acc-text*="NỘP"], [aria-label*="Nộp"]');
-                        if (subBtn) {
-                            subBtn.focus?.();
-                            subBtn.click();
-                        }
-                    }
+                    await clickStorylineSubmitButtonOnCurrentSlide();
                     await VNEDU.delay(700);
                 }
             } else {
@@ -589,17 +664,27 @@
         }
     }
 
-    // Auto-solve active SCORM slide automatically when user enabled "Tự động giải khi mở câu"
+    // Auto-solve active SCORM slide & auto-advance to next question when enabled
     const autoSolvedSlides = new Set();
+    let isAutoSteppingSlide = false;
     if (VNEDU.isScormHost || /story|index_lms/i.test(location.pathname || '')) {
-        VNEDU.timers.setInterval(() => {
-            if (!VNEDU.features.autoSolve || isAutoRunningScorm) return;
+        VNEDU.timers.setInterval(async () => {
+            if (!VNEDU.features.autoSolve || isAutoRunningScorm || isAutoSteppingSlide) return;
             const sid = getActiveStorylineSlideId();
             if (sid && !autoSolvedSlides.has(sid)) {
-                autoSolvedSlides.add(sid);
-                solveCurrentStorylineSlide();
+                isAutoSteppingSlide = true;
+                try {
+                    autoSolvedSlides.add(sid);
+                    const res = await solveCurrentStorylineSlide();
+                    if (res.solved && VNEDU.features.autoNextQuestion !== false) {
+                        await VNEDU.delay(550);
+                        await advanceToNextStorylineSlide(true);
+                    }
+                } finally {
+                    isAutoSteppingSlide = false;
+                }
             }
-        }, 1200);
+        }, 900);
     }
 
     /* 6. Cross-frame command listener (Parent HUD -> Outer SCORM wrapper -> Inner Storyline iframe) */
@@ -612,17 +697,26 @@
     }
 
     if (typeof win.addEventListener === 'function') {
-        win.addEventListener('message', (ev) => {
+        win.addEventListener('message', async (ev) => {
             const d = ev.data;
             if (!d || typeof d !== 'object') return;
             if (d.type === 'VNEDU_SCORM_CMD') {
+                if (typeof d.autoNextQuestion === 'boolean') VNEDU.features.autoNextQuestion = d.autoNextQuestion;
+                if (typeof d.autoSubmit === 'boolean') VNEDU.features.autoSubmit = d.autoSubmit;
                 const hasChildFrames = document.querySelectorAll('iframe').length > 0;
                 if (hasChildFrames) relayToChildFrames(d);
                 if (d.cmd === 'complete_100') {
                     completeScorm100(d.scoreRaw ?? 100);
                 } else if (getActiveStorylineSlideId() || document.querySelector('[role="treeitem"], #slide-window')) {
-                    if (d.cmd === 'solve_current') solveCurrentStorylineSlide();
-                    else if (d.cmd === 'solve_all') runFullScormAutoSolve(!!d.autoSubmit);
+                    if (d.cmd === 'solve_current') {
+                        const res = await solveCurrentStorylineSlide();
+                        if (res.solved && VNEDU.features.autoNextQuestion !== false) {
+                            await VNEDU.delay(450);
+                            await advanceToNextStorylineSlide(!!VNEDU.features.autoSubmit);
+                        }
+                    } else if (d.cmd === 'solve_all') {
+                        runFullScormAutoSolve(!!d.autoSubmit);
+                    }
                 }
             } else if (d.type === 'VNEDU_SYNC_CONFIG' && d.config) {
                 if (d.config.features) Object.assign(VNEDU.features, d.config.features);
@@ -640,6 +734,7 @@
         getShortAnswerKeyMap: () => shortAnswerKeyMap,
         getSlideDataCache: () => slideDataCache,
         solveCurrentStorylineSlide,
+        advanceToNextStorylineSlide,
         runFullScormAutoSolve,
         completeScorm100,
         clickStorylineModel,

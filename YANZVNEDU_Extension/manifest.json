@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
-  "name": "YANZVNEDU v1.0.2 - vnEdu LMS Tool",
-  "version": "1.0.2",
+  "name": "YANZVNEDU v1.0.3 - vnEdu LMS Tool",
+  "version": "1.0.3",
   "description": "Giải bài Toán/Lý/Hóa/Anh trên *.lms.vnedu.vn (SCORM Storyline Tier 0 100%, COC Exam 9 dạng, Bỏ qua Video/Slide/PDF, Multi-AI 2-Pass)",
   "permissions": [
     "storage"

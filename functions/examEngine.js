@@ -344,11 +344,43 @@
         return solved;
     }
 
+    /* 3B. AUTO-ADVANCE TO NEXT QUESTION OR NEXT EXAM PAGE */
+    function findNextExamButton() {
+        const btns = Array.from(document.querySelectorAll('button, a[role="button"]'));
+        return btns.find(b => {
+            if (b.disabled || b.getAttribute('aria-disabled') === 'true') return false;
+            const txt = String(b.innerText || b.textContent || '').trim();
+            const aria = String(b.getAttribute('aria-label') || b.getAttribute('title') || '').trim();
+            return /^(câu tiếp( theo)?|câu sau|trang sau|trang tiếp( theo)?|tiếp theo|tiếp tục|next)$/i.test(txt) ||
+                /^(câu tiếp|trang sau|next)/i.test(aria);
+        }) || null;
+    }
+
+    function advanceToNextExamQuestion(currentWrapper = null) {
+        const wrappers = Array.from(document.querySelectorAll('.question-wrapper[id^="question-"]'));
+        if (wrappers.length > 1) {
+            const curIdx = currentWrapper ? wrappers.indexOf(currentWrapper) : -1;
+            const nextUnfilled = wrappers.find((w, idx) => idx > curIdx && !filledQuestionIds.has(w.id));
+            if (nextUnfilled) {
+                try { nextUnfilled.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
+                return { advanced: true, mode: 'scroll', id: nextUnfilled.id };
+            }
+        }
+        const nextBtn = findNextExamButton();
+        if (nextBtn) {
+            nextBtn.click();
+            VNEDU.appendLog(`[Exam Auto-Next] Bấm nút "${String(nextBtn.innerText || 'Next').trim()}" qua câu/trang tiếp.`);
+            return { advanced: true, mode: 'button', text: String(nextBtn.innerText || '').trim() };
+        }
+        return { advanced: false };
+    }
+
     /* 4. SOLVE ONE OR ALL QUESTIONS ON ACTIVE PAGE */
     async function solveVisibleQuestions(forceAll = false) {
         if (isRunningBatch) return 0;
         isRunningBatch = true;
         let solvedCount = 0;
+        let lastWrapper = null;
         try {
             // Check if SCORM iframe is present on top frame -> delegate SCORM solve!
             const scormIframe = document.querySelector('iframe[src*="lessonScormPlayer"], iframe[src*="scorm-player"], iframe[src*="edu-lms"]');
@@ -357,6 +389,7 @@
                 VNEDU.media?.broadcastToIframes?.({
                     type: 'VNEDU_SCORM_CMD',
                     cmd: forceAll ? 'solve_all' : 'solve_current',
+                    autoNextQuestion: VNEDU.features.autoNextQuestion !== false,
                     autoSubmit: !!VNEDU.features.autoSubmit
                 });
                 VNEDU.toast(forceAll ? '🚀 Đã gửi lệnh giải toàn bộ bài SCORM (Tier 0 100%)!' : '⚡ Đã gửi lệnh giải slide SCORM hiện tại!', 1800);
@@ -386,6 +419,7 @@
                     const ok = fillQuestionDom(spec, meta);
                     if (ok) {
                         filledQuestionIds.add(w.id);
+                        lastWrapper = w;
                         solvedCount++;
                         // For in-video interactive question popup: auto-click its "Gửi đáp án" / "Trả lời" button
                         const inVideoBtn = w.parentElement?.querySelector('button[class*="bg-xanh"], button[type="submit"]');
@@ -395,18 +429,16 @@
                         }
                     }
                 } else {
+                    lastWrapper = w;
                     solvedCount++;
                 }
                 await VNEDU.delay(Number(VNEDU.featureConfigs.solveDelayMs || 450));
             }
 
-            // If paginated exam ("Trang tiếp theo" / next page button) and forceAll is active
-            if (forceAll && VNEDU.features.autoNextQuestion !== false) {
-                const nextPageBtn = Array.from(document.querySelectorAll('button')).find(b =>
-                    !b.disabled && /^(trang sau|tiếp theo|câu tiếp|next)$/i.test(String(b.innerText || '').trim())
-                );
-                if (nextPageBtn && solvedCount > 0) {
-                    nextPageBtn.click();
+            // Auto-advance to next question / next exam page when enabled
+            if (solvedCount > 0 && VNEDU.features.autoNextQuestion !== false) {
+                const adv = advanceToNextExamQuestion(lastWrapper);
+                if (forceAll && adv.advanced && adv.mode === 'button') {
                     await VNEDU.delay(700);
                     isRunningBatch = false;
                     return solvedCount + await solveVisibleQuestions(true);
@@ -431,12 +463,13 @@
                 const hasUnfilled = Array.from(wrappers).some(w => !filledQuestionIds.has(w.id));
                 if (hasUnfilled) solveVisibleQuestions(false);
             }
-        }, 1800);
+        }, 1200);
     }
 
     VNEDU.exam = {
         extractQuestionSpecFromWrapper,
         fillQuestionDom,
+        advanceToNextExamQuestion,
         solveVisibleQuestions,
         solveAiPracticeCards,
         resetFilledCache: () => filledQuestionIds.clear()

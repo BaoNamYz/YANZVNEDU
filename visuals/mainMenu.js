@@ -208,7 +208,7 @@
                     <div class="yv-row"><span>Tự động giải khi mở câu</span><input type="checkbox" id="yv-tg-autosolve"></div>
                     <div class="yv-row"><span>Tự động điền đáp án</span><input type="checkbox" id="yv-tg-autofill"></div>
                     <div class="yv-row"><span>Tự kiểm 2 lượt (Chính xác 100%)</span><input type="checkbox" id="yv-tg-verify"></div>
-                    <div class="yv-row"><span>Tự chuyển trang đề thi</span><input type="checkbox" id="yv-tg-autonext"></div>
+                    <div class="yv-row"><span>Tự động qua câu / trang tiếp</span><input type="checkbox" id="yv-tg-autonext"></div>
                     <div class="yv-row"><span>Tự bấm Nộp bài (SCORM)</span><input type="checkbox" id="yv-tg-autosubmit"></div>
                     <div style="display:flex;flex-direction:column;gap:4px;">
                         <label style="font-size:11.5px;color:#94a3b8;">Ưu tiên môn học:</label>

@@ -331,7 +331,27 @@
                 }
                 log('21. Chained Storyline window.globalProvideData re-wrap executes cleanly with ZERO RangeError recursion', noOverflow21);
 
-                const allPassed = failCount === 0 && passCount >= 21;
+                // 22. Auto-next question: SCORM skips section header ("Phần II...") Câu 3 -> Câu 4 & COC Exam clicks "Câu tiếp theo"
+                sb.innerHTML = `
+                    <div id="slide-label">slide: Câu 3</div>
+                    <ul>
+                        <li role="treeitem"><span class="cs-listitem">Câu 3</span></li>
+                        <li role="treeitem"><span class="cs-listitem">Phần II. Câu trả lời đúng- sai</span></li>
+                        <li role="treeitem"><span class="cs-listitem" id="li_cau4_22">Câu 4</span></li>
+                    </ul>
+                    <div class="question-wrapper" id="question-q22"></div>
+                    <button id="btn_next_q22" type="button">Câu tiếp theo</button>
+                `;
+                let scormNext22 = false, examNext22 = false;
+                document.getElementById('li_cau4_22').addEventListener('click', () => { scormNext22 = true; });
+                document.getElementById('btn_next_q22').addEventListener('click', () => { examNext22 = true; });
+                const advScorm22 = await window.VNEDU.scorm.advanceToNextStorylineSlide(false);
+                const advExam22 = window.VNEDU.exam.advanceToNextExamQuestion(document.getElementById('question-q22'));
+                log('22. Auto-next advances SCORM Câu 3 -> Câu 4 (skipping section header) & clicks COC Exam "Câu tiếp theo"',
+                    advScorm22.advanced === true && advScorm22.target === 'Câu 4' && scormNext22 === true &&
+                    advExam22.advanced === true && advExam22.mode === 'button' && examNext22 === true);
+
+                const allPassed = failCount === 0 && passCount >= 22;
                 document.title = allPassed ? 'YANZVNEDU_E2E_PASSED' : 'YANZVNEDU_E2E_FAILED';
                 log(`\nSUMMARY: ${passCount} PASSED, ${failCount} FAILS. STATUS: ${document.title}`, allPassed);
             } catch (err) {
