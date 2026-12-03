@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <title>YANZVNEDU_E2E_RUNNING</title>
+</head>
+<body>
+    <div id="log" style="font-family:monospace;white-space:pre-wrap;"></div>
+    <div id="sandbox"></div>
+    <script src="./YANZVNEDU.js"></script>
+    <script>
+        const logEl = document.getElementById('log');
+        let passCount = 0, failCount = 0;
+        function log(msg, ok) {
+            if (ok === true) passCount++;
+            else if (ok === false) failCount++;
+            const tag = ok === true ? '[PASS] ' : (ok === false ? '[FAIL] ' : '');
+            logEl.textContent += tag + msg + '\n';
+        }
+
+        async function runTests() {
+            const sb = document.getElementById('sandbox');
+            try {
+                // 1. Exports & UI mounted
+                const ok1 = !!(window.VNEDU && window.VNEDU.mathCas && window.VNEDU.solver && window.VNEDU.scorm && window.VNEDU.media && window.VNEDU.exam &&
+                    document.getElementById('yanzvnedu-pill') && document.getElementById('yanzvnedu-menu'));
+                log('1. VNEDU exports & Glassmorphism UI mounted (#yanzvnedu-pill, #yanzvnedu-menu)', ok1);
+
+                // 2. Local Math CAS 0ms
+                const v2a = window.VNEDU.mathCas.safeEvalNumeric('\\frac{1}{2} + \\frac{3}{4}');
+                const v2b = window.VNEDU.mathCas.integrateNumeric('3*x^2', 0, 2);
+                const eq2 = window.VNEDU.mathCas.areMathEquivalent('\\frac{1}{2}', '0,5');
+                const cas2 = window.VNEDU.mathCas.trySolveLocalMath('Tính tích phân $\\int_{0}^{2} 3x^2 dx$', ['4', '8', '12', '6']);
+                const dec2 = window.VNEDU.mathCas.detectRoundingDecimals('Làm tròn kết quả đến hàng phần trăm.');
+                log('2. Local Math CAS solves LaTeX fractions, Simpson integral (0..2 of 3x^2 = 8), equivalence & rounding in 0ms',
+                    Math.abs(v2a - 1.25) < 1e-6 && Math.abs(v2b - 8) < 1e-3 && eq2 && cas2?.answer === '8' && cas2?.index === 1 && dec2 === 2);
+
+                // 3. Lossless MathJax 2 DOM LaTeX & codecogs recovery
+                const mjDiv = document.createElement('div');
+                mjDiv.innerHTML = 'Tính <span class="MathJax">rendered_garbage</span><script type="math/tex">\\frac{x^2+1}{x-1}</' + 'script> và <img src="https://latex.codecogs.com/gif.latex?%5Csqrt%7B2%7D">';
+                const mjTxt = window.VNEDU.solver.domElementToCleanMathText(mjDiv);
+                log('3. Recovers lossless LaTeX from MathJax <script type="math/tex"> & codecogs img URLs',
+                    mjTxt.includes('\\frac{x^2+1}{x-1}') && !mjTxt.includes('rendered_garbage') && mjTxt.includes('\\sqrt{2}'));
+
+                // 4. Packet sniffer ingests startBaiThi, lessonVideo/study, lessonScorm/study, enjoin & DAP_AN
+                window.VNEDU.solver.ingestVneduPacket('/service/course/enjoin', {
+                    data: { course: { id: 'c_toan', name: '[BÀI HỌC SỐ] Toán 12', mon_hoc_name: 'Toán học' }, courseFolder: [{ id: 'u1', module_id: '5', name: 'Phần 1' }] }
+                });
+                window.VNEDU.solver.ingestVneduPacket('/module/coc/service/learnerForCourse/startBaiThi', {
+                    deThiContent: [{ id: 'q_raw_1', type_code: 'single_choice', content: 'Đạo hàm của $x^3$ là:', answers: [{ content: '$3x^2$' }, { content: '$x^2$' }] }]
+                });
+                window.VNEDU.solver.ingestVneduPacket('/api/ai-practice', {
+                    items: [{ NOI_DUNG: 'Thủ đô của Việt Nam là gì?', DAP_AN: 'Hà Nội', LOI_GIAI: 'Hà Nội' }]
+                });
+                log('4. Packet sniffer captures course meta, raw LaTeX deThiContent & DAP_AN ground truth',
+                    window.VNEDU.state.courseId === 'c_toan' &&
+                    window.VNEDU.state.examQuestions.has('q_raw_1') &&
+                    window.VNEDU.state.groundTruth.get('thủ đô của việt nam là gì?') === 'Hà Nội');
+
+                // 5. Storyline SCORM Tier 0 - Phần I (Trắc nghiệm ABCD)
+                sb.innerHTML = `
+                    <div class="slide" data-id="5l43e6SzyMd">
+                        <div data-model-id="6ZQtWobQ90D" id="optA">A</div>
+                        <div data-model-id="6D7b2aTNnEP" id="optB">B</div>
+                    </div>
+                `;
+                let clicked5 = '';
+                document.getElementById('optA').addEventListener('click', () => { clicked5 = '6ZQtWobQ90D'; });
+                window.VNEDU.scorm.captureStorylineData('5l43e6SzyMd', {
+                    id: '5l43e6SzyMd',
+                    actionGroups: {
+                        ag1: {
+                            kind: 'if_action',
+                            condition: { statement: { kind: 'compare', operator: 'eq', valuea: '6ZQtWobQ90D.#_checked', valueb: true } },
+                            thenActions: [{ kind: 'adjustvar', variable: '_player.pic1_1', operator: 'set', value: { type: 'number', value: 1 } }]
+                        },
+                        ag2: {
+                            kind: 'if_action',
+                            condition: { statement: { kind: 'compare', operator: 'eq', valuea: '6D7b2aTNnEP.#_checked', valueb: true } },
+                            thenActions: [{ kind: 'adjustvar', variable: '_player.pic1_1', operator: 'set', value: { type: 'number', value: 0 } }]
+                        }
+                    }
+                });
+                const r5 = await window.VNEDU.scorm.solveCurrentStorylineSlide();
+                log('5. Storyline SCORM Tier 0 solves Phần I (Trắc nghiệm ABCD) in 0ms & clicks exact [data-model-id]',
+                    r5.solved === true && clicked5 === '6ZQtWobQ90D');
+
+                // 6. Storyline SCORM Tier 0 - Phần II (Đúng-Sai 4 ý a,b,c,d)
+                sb.innerHTML = `
+                    <div class="slide" data-id="6gmx2X9aeGm">
+                        <div data-model-id="5o4hmDeQrHz">a</div>
+                        <div data-model-id="6Ivbnwrcibw">b</div>
+                        <div data-model-id="6hpiy91qshG">c</div>
+                        <div data-model-id="5k19B93NNMd">d</div>
+                    </div>
+                `;
+                const clicked6 = [];
+                ['5o4hmDeQrHz', '6Ivbnwrcibw', '6hpiy91qshG', '5k19B93NNMd'].forEach(mid => {
+                    document.querySelector(`[data-model-id="${mid}"]`).addEventListener('click', () => clicked6.push(mid));
+                });
+                window.VNEDU.scorm.captureStorylineData('6gmx2X9aeGm', {
+                    id: '6gmx2X9aeGm',
+                    actionGroups: {
+                        a: { kind: 'if_action', condition: { statement: { kind: 'compare', operator: 'eq', valuea: '5o4hmDeQrHz.#_checked', valueb: true } }, thenActions: [{ kind: 'adjustvar', variable: '_player.tf_a_1', operator: 'set', value: { value: 1 } }] },
+                        b: { kind: 'if_action', condition: { statement: { kind: 'compare', operator: 'eq', valuea: '6Ivbnwrcibw.#_checked', valueb: true } }, thenActions: [{ kind: 'adjustvar', variable: '_player.tf_b_1', operator: 'set', value: { value: 1 } }] },
+                        c: { kind: 'if_action', condition: { statement: { kind: 'compare', operator: 'eq', valuea: '6hpiy91qshG.#_checked', valueb: true } }, thenActions: [{ kind: 'adjustvar', variable: '_player.tf_c_1', operator: 'set', value: { value: 1 } }] },
+                        d: { kind: 'if_action', condition: { statement: { kind: 'compare', operator: 'eq', valuea: '5k19B93NNMd.#_checked', valueb: true } }, thenActions: [{ kind: 'adjustvar', variable: '_player.tf_d_1', operator: 'set', value: { value: 1 } }] }
+                    }
+                });
+                const r6 = await window.VNEDU.scorm.solveCurrentStorylineSlide();
+                log('6. Storyline SCORM Tier 0 solves Phần II (Đúng-Sai 4 ý a,b,c,d) in 0ms',
+                    r6.solved === true && clicked6.length === 4);
+
+                // 7. Storyline SCORM Tier 0 - Phần III (Trả lời ngắn dien_3 = "0,25" from scoring slide)
+                const playerVars7 = {};
+                window.GetPlayer = () => ({ SetVar: (k, v) => { playerVars7[k] = v; }, GetVar: (k) => playerVars7[k] });
+                window.VNEDU.scorm.captureStorylineData('5hyCRQi4hKa', {
+                    id: '5hyCRQi4hKa',
+                    actionGroups: {
+                        sc3: {
+                            kind: 'if_action',
+                            condition: { statement: { kind: 'compare', operator: 'eq', valuea: '_player.#dien_3', valueb: '0,25', typeb: 'string' } },
+                            thenActions: [{ kind: 'adjustvar', variable: '_player.Tongcau_Dung', operator: 'add', value: { value: 1 } }]
+                        }
+                    }
+                });
+                sb.innerHTML = `<div class="slide" data-id="6EvPlTbdoqt"><input id="acc-6dMzWKDas25" class="acc-shadow-el acc-textinput" type="text"></div>`;
+                window.VNEDU.scorm.captureStorylineData('6EvPlTbdoqt', {
+                    id: '6EvPlTbdoqt',
+                    objects: [{ kind: 'textinput', id: '6dMzWKDas25', bindto: '_player.dien_3' }]
+                });
+                const r7 = await window.VNEDU.scorm.solveCurrentStorylineSlide();
+                const domVal7 = document.getElementById('acc-6dMzWKDas25').value;
+                delete window.GetPlayer;
+                log('7. Storyline SCORM Tier 0 solves Phần III (Trả lời ngắn) via scoring slide AST ("0,25") in DOM + GetPlayer()',
+                    r7.solved === true && domVal7 === '0,25' && playerVars7.dien_3 === '0,25');
+
+                // 8. SCORM 2004 100% completion (API_1484_11)
+                const scormLog8 = {};
+                let committed8 = false;
+                window.API_1484_11 = {
+                    SetValue(k, v) { scormLog8[k] = v; },
+                    Commit() { committed8 = true; }
+                };
+                const ok8 = window.VNEDU.scorm.completeScorm100(100);
+                delete window.API_1484_11;
+                log('8. completeScorm100 sets API_1484_11 completed/passed/100 + Commit',
+                    ok8 && committed8 && scormLog8['cmi.completion_status'] === 'completed' && scormLog8['cmi.score.raw'] === '100');
+
+                // 9-16. ALL COC Exam Question Types (single_choice, multiple_choice, table 4-ý Đúng/Sai, free_text, select_missing_word, matching, drag_drop, essay)
+                sb.innerHTML = `
+                    <div class="question-wrapper" id="question-q9">
+                        <div class="text-base font-semibold">Đạo hàm của $x^3$ là:</div>
+                        <label><input type="radio" name="question-q9-ans" value="0"> $3x^2$</label>
+                        <label><input type="radio" name="question-q9-ans" value="1"> $x^2$</label>
+                    </div>
+                    <div class="question-wrapper" id="question-q10">
+                        <div class="text-base font-semibold">Chọn các số nguyên tố:</div>
+                        <label><input type="checkbox" name="question-q10-ans" value="0"> 2</label>
+                        <label><input type="checkbox" name="question-q10-ans" value="1"> 4</label>
+                        <label><input type="checkbox" name="question-q10-ans" value="2"> 5</label>
+                    </div>
+                    <div class="question-wrapper" id="question-q11">
+                        <div class="text-base font-semibold">Cho hàm số $y = x^2$. Xét tính đúng sai:</div>
+                        <table class="table-question">
+                            <thead><tr><th>Mệnh đề</th><th>Đúng</th><th>Sai</th></tr></thead>
+                            <tbody>
+                                <tr><td>a) y(2)=4</td><td><input type="radio" name="selected_answers[q11][0]" value="0"></td><td><input type="radio" name="selected_answers[q11][0]" value="1"></td></tr>
+                                <tr><td>b) y'(1)=3</td><td><input type="radio" name="selected_answers[q11][1]" value="0"></td><td><input type="radio" name="selected_answers[q11][1]" value="1"></td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    <div class="question-wrapper" id="question-q12">
+                        <div class="text-base font-semibold">Tính kết quả làm tròn đến hàng phần trăm:</div>
+                        <textarea rows="3"></textarea>
+                    </div>
+                    <div class="question-wrapper" id="question-q13">
+                        <div class="text-base font-semibold">Điền khuyết:</div>
+                        <select id="value_q13_a" class="value_q13" data-char="a"><option value="">--</option><option value="went">went</option><option value="go">go</option></select>
+                        <input type="text" id="value_q13_b" class="value_q13" data-char="b">
+                    </div>
+                    <div class="question-wrapper" id="question-q14">
+                        <svg id="svg_q14"></svg>
+                        <div class="cursor-pointer" id="m1_0"><span id="dot-col1-q14-0"></span>H2O</div>
+                        <div class="cursor-pointer" id="m2_0"><span id="dot-col2-q14-0"></span>Muối</div>
+                        <div class="cursor-pointer" id="m2_1"><span id="dot-col2-q14-1"></span>Nước</div>
+                    </div>
+                    <div class="question-wrapper" id="question-q15">
+                        <div class="drop_zone_q15"><span class="drop" id="value_a_0"></span><input class="value_a_0" data-no="0"></div>
+                        <p class="drag_item_q15 drag" id="di_0" draggable="true" data-question="q15" data-no="0">vận tốc</p>
+                    </div>
+                    <div class="question-wrapper" id="question-q16">
+                        <div class="text-base font-semibold">Giải phương trình tự luận:</div>
+                        <div class="ck-editor__editable" contenteditable="true"></div>
+                    </div>
+                `;
+                let matchedClicks14 = [];
+                document.getElementById('m1_0').addEventListener('click', () => matchedClicks14.push('1:0'));
+                document.getElementById('m2_1').addEventListener('click', () => matchedClicks14.push('2:1'));
+                let dropped15 = '';
+                document.getElementById('value_a_0').addEventListener('drop', (e) => { dropped15 = e.dataTransfer.getData('text'); });
+
+                const f9 = window.VNEDU.exam.fillQuestionDom(window.VNEDU.exam.extractQuestionSpecFromWrapper(document.getElementById('question-q9')), { index: 0, answer: '$3x^2$' });
+                const f10 = window.VNEDU.exam.fillQuestionDom(window.VNEDU.exam.extractQuestionSpecFromWrapper(document.getElementById('question-q10')), { indices: [0, 2] });
+                const f11 = window.VNEDU.exam.fillQuestionDom(window.VNEDU.exam.extractQuestionSpecFromWrapper(document.getElementById('question-q11')), { rows: [0, 1] });
+                const f12 = window.VNEDU.exam.fillQuestionDom(window.VNEDU.exam.extractQuestionSpecFromWrapper(document.getElementById('question-q12')), { answer: '16,76' });
+                const f13 = window.VNEDU.exam.fillQuestionDom(window.VNEDU.exam.extractQuestionSpecFromWrapper(document.getElementById('question-q13')), { blanks: { a: 'went', b: 'school' } });
+                const f14 = window.VNEDU.exam.fillQuestionDom(window.VNEDU.exam.extractQuestionSpecFromWrapper(document.getElementById('question-q14')), { pairs: [[0, 1]] });
+                const f15 = window.VNEDU.exam.fillQuestionDom(window.VNEDU.exam.extractQuestionSpecFromWrapper(document.getElementById('question-q15')), { drops: { '0': 'vận tốc' } });
+                const f16 = window.VNEDU.exam.fillQuestionDom(window.VNEDU.exam.extractQuestionSpecFromWrapper(document.getElementById('question-q16')), { answer: 'Ta có x = 2.' });
+
+                log('9. COC single_choice clicks radio accurately', f9 && document.querySelector('input[name="question-q9-ans"][value="0"]').checked);
+                log('10. COC multiple_choice checks exact multi-checkboxes [0, 2]', f10 && document.querySelector('input[name="question-q10-ans"][value="0"]').checked && !document.querySelector('input[name="question-q10-ans"][value="1"]').checked && document.querySelector('input[name="question-q10-ans"][value="2"]').checked);
+                log('11. COC table (CTGDPT 2018 4-ý Đúng-Sai) fills exact matrix radios', f11 && document.querySelector('input[name="selected_answers[q11][0]"][value="0"]').checked && document.querySelector('input[name="selected_answers[q11][1]"][value="1"]').checked);
+                log('12. COC free_text fills Vietnamese decimal "16,76"', f12 && document.querySelector('#question-q12 textarea').value === '16,76');
+                log('13. COC select_missing_word fills both <select> & <input>', f13 && document.getElementById('value_q13_a').value === 'went' && document.getElementById('value_q13_b').value === 'school');
+                log('14. COC matching clicks column1 -> column2 dot boxes accurately', f14 && matchedClicks14.join('->') === '1:0->2:1');
+                log('15. COC drag_drop dispatches drop event with exact dataTransfer item id', f15 && dropped15 === 'di_0');
+                log('16. COC essay fills CKEditor editable region cleanly', f16 && document.querySelector('#question-q16 .ck-editor__editable').textContent.includes('x = 2'));
+
+                // 17. Multimodal Vision + Gemini thinkingBudget=2048 + 2-Pass Independent Verification overrides wrong Pass 1 math answer
+                const prevKey17 = window.VNEDU.featureConfigs.apiKey;
+                const prevFetch17 = window.fetch;
+                window.VNEDU.featureConfigs.apiKey = 'AIzaSyTestVnEdu17';
+                window.VNEDU.state._enableVerifyForTest = true;
+                let calls17 = 0, gotImg17 = false, gotThink17 = false, gotVerify17 = false;
+                window.fetch = async (url, opts) => {
+                    const u = String(url);
+                    if (u.includes('graph.png')) {
+                        return { ok: true, status: 200, headers: { get: () => 'image/png' }, arrayBuffer: async () => new Uint8Array([137, 80, 78, 71]).buffer };
+                    }
+                    calls17++;
+                    const body = JSON.parse(opts?.body || '{}');
+                    if (body.generationConfig?.thinkingConfig?.thinkingBudget === 2048 && body.systemInstruction) gotThink17 = true;
+                    const parts = body.contents?.[0]?.parts || [];
+                    if (parts.some(p => p.inlineData?.mimeType === 'image/png')) gotImg17 = true;
+                    if (parts.some(p => (p.text || '').includes('KIỂM TRA ĐỘC LẬP'))) gotVerify17 = true;
+                    const payload = calls17 === 1
+                        ? { reason: 'nháp sai dấu', index: 0, answer: '-2' }
+                        : { reason: 'kiểm tra lại dấu đạo hàm: cực đại tại x = 2', index: 1, answer: '2' };
+                    return { ok: true, status: 200, text: async () => JSON.stringify({ candidates: [{ content: { parts: [{ thought: true, text: 'calc' }, { text: JSON.stringify(payload) }] } }] }) };
+                };
+                const r17 = await window.VNEDU.solver.solveQuestion({
+                    id: 'q_math_17', type: 'single_choice',
+                    stem: 'Quan sát đồ thị hàm số $y = f(x)$, điểm cực đại là:',
+                    options: ['-2', '2', '0', '4'],
+                    imageUrls: ['https://thptduongdong.lms.vnedu.vn/media/graph.png']
+                });
+                window.VNEDU.state._enableVerifyForTest = false;
+                window.fetch = prevFetch17;
+                window.VNEDU.featureConfigs.apiKey = prevKey17;
+                log('17. Gemini Vision + thinkingBudget=2048 + 2-Pass Verification overrides wrong Pass 1 math answer ("-2" -> "2")',
+                    calls17 === 2 && gotImg17 && gotThink17 && gotVerify17 && r17?.answer === '2' && r17?.index === 1);
+
+                // 18. Video Module 6 Skip + Anti-Seek is_abnormal===1 safe <5s step fallback
+                const prevFetch18 = window.fetch;
+                const sent18 = [];
+                window.VNEDU.state.courseId = 'c18';
+                window.VNEDU.state.courseModuleId = 'cm18';
+                window.VNEDU.state.itemId = 'v18';
+                window.VNEDU.state.userId = 'u18';
+                window.VNEDU.state.moduleId = '6';
+                window.VNEDU.state.activeVideoMeta = { type: 'native_video', lessonVideoId: 'v18', duration: 20 };
+                window.fetch = async (url, opts) => {
+                    const body = JSON.parse(opts?.body || '{}');
+                    sent18.push(body.data);
+                    if (sent18.length === 1) {
+                        return { ok: true, status: 200, text: async () => JSON.stringify({ success: false, data: { is_abnormal: 1, last_time_action: 12 } }) };
+                    }
+                    const prog = Math.min(100, Math.round((body.data.time_suspend / 20) * 100));
+                    return { ok: true, status: 200, text: async () => JSON.stringify({ success: true, data: { progress: prog, completion_state: prog >= 100 ? 1 : 0 } }) };
+                };
+                const ok18 = await window.VNEDU.media.skipNativeVideoModule6();
+                window.fetch = prevFetch18;
+                log('18. Video Module 6 handles backend is_abnormal===1 by stepping safely in 4s chunks to 100% (no action:"seek")',
+                    ok18 === true && sent18.length === 3 && sent18[1].time_suspend === 16 && sent18[2].time_suspend === 20 && !sent18.some(x => x.action === 'seek'));
+
+                // 19. Module 12 (Embed), Module 23 (Audio), Module 3 (Slide/PDF), Module 7 (Document) 100% completion
+                const prevFetch19 = window.fetch;
+                const hitUrls19 = [];
+                window.fetch = async (url) => {
+                    hitUrls19.push(String(url));
+                    return { ok: true, status: 200, text: async () => JSON.stringify({ success: true, data: { progress: 100, completion_state: 1 } }) };
+                };
+                window.VNEDU.state.activeVideoMeta = { type: 'embed_video', lessonVideoEmbedId: 've19' };
+                const m12ok = await window.VNEDU.media.skipEmbedVideoModule12();
+                window.VNEDU.state.activeAudioMeta = { lessonAudioId: 'a19' };
+                const m23ok = await window.VNEDU.media.skipAudioModule23();
+                window.VNEDU.state.activePresentationMeta = { itemId: 'p19', totalPage: 5 };
+                const m3ok = await window.VNEDU.media.skipPresentationModule3();
+                window.VNEDU.state.activeFreeMeta = { itemId: 'f19' };
+                const m7ok = await window.VNEDU.media.skipFreeDocModule7();
+                window.fetch = prevFetch19;
+                log('19. Module 12 (Embed), 23 (Audio), 3 (Slide/PDF) & 7 (Document) complete to 100% via exact vnEdu APIs',
+                    m12ok && m23ok && m3ok && m7ok &&
+                    hitUrls19.some(u => u.includes('lessonVideoEmbedInteractive')) &&
+                    hitUrls19.some(u => u.includes('lessonAudioInteractive')) &&
+                    hitUrls19.some(u => u.includes('lessonPresentationInteractive')) &&
+                    hitUrls19.some(u => u.includes('lessonFreeInteractive')));
+
+                // 20. Course sidebar auto-next skips 100% done unit + isolated scope check (no window.VNEDU)
+                sb.innerHTML = `
+                    <button id="hocLieu-u1" class="bg-xanh">Bài 1 (100%)</button>
+                    <button id="hocLieu-u2">Bài 2 (100%)</button>
+                    <button id="hocLieu-u3">Bài 3 (0%)</button>
+                `;
+                let clicked20 = '';
+                document.getElementById('hocLieu-u3').addEventListener('click', () => { clicked20 = 'u3'; });
+                const savedV = window.VNEDU;
+                let ok20 = false;
+                try {
+                    delete window.VNEDU;
+                    const nextOk = savedV.media.clickNextIncompleteCourseUnit();
+                    ok20 = nextOk && clicked20 === 'u3';
+                } finally {
+                    window.VNEDU = savedV;
+                }
+                log('20. Sidebar auto-next skips completed units -> clicks u3, and works cleanly in live isolated scope', ok20);
+
+                const allPassed = failCount === 0 && passCount >= 20;
+                document.title = allPassed ? 'YANZVNEDU_E2E_PASSED' : 'YANZVNEDU_E2E_FAILED';
+                log(`\nSUMMARY: ${passCount} PASSED, ${failCount} FAILS. STATUS: ${document.title}`, allPassed);
+            } catch (err) {
+                log('EXCEPTION: ' + err.message + '\n' + (err.stack || ''), false);
+                document.title = 'YANZVNEDU_E2E_FAILED';
+            }
+        }
+        window.addEventListener('load', () => setTimeout(runTests, 200));
+    </script>
+</body>
+</html>

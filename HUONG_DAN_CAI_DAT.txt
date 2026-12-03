@@ -1,0 +1,21 @@
+=========================================================
+HUONG DAN CAI DAT YANZVNEDU v1.0.0 (vnEdu LMS)
+=========================================================
+
+CACH 1: Chrome / Edge / Coc Coc Extension (KHUYEN DUNG)
+1. Mo trinh duyet -> vao chrome://extensions/ (hoac edge://extensions/)
+2. Bat "Che do danh cho nha phat trien" (Developer mode)
+3. Bam "Tai tien ich da giai nen" (Load unpacked) -> chon thu muc YANZVNEDU_Extension
+4. Vao https://thptduongdong.lms.vnedu.vn/ -> F5
+5. Bam nut YANZVNEDU goc phai tren (hoac phim Alt + H / Insert)
+
+CACH 2: Tampermonkey / Violentmonkey
+1. Keo tha file YANZVNEDU.user.js vao Tampermonkey -> Bam Luu (Ctrl + S)
+2. Vao https://thptduongdong.lms.vnedu.vn/ -> F5
+
+LUU Y SU DUNG:
+- Khoa [BAI HOC SO] (Toan / Tieng Anh dang SCORM): bam "Giai toan bo bai (SCORM / De thi)" -> giai chuan 100% khong can API Key.
+- Bai giang Video / Slide / PDF / SCORM ly thuyet: vao tab "Video" -> bam "Bo qua Video / Hoan thanh bai giang 100%".
+- De thi / Bai tap kiem tra (COC Exam): vao tab "AI & Key" dan API Key Gemini (AIza...) hoac Groq (gsk_...) -> bam "Giai toan bo bai".
+- Phim tat: Alt+H (Mo/Dong Menu) | Alt+S (Giai cau hien tai) | Alt+V (Bo qua Video 100%)
+=========================================================

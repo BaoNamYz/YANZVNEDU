@@ -1,0 +1,383 @@
+(function (global) {
+    'use strict';
+    const win = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+    const VNEDU = global.VNEDU || win.VNEDU;
+    if (!VNEDU || !VNEDU.isTopFrame) return;
+
+    /* ================= YANZKHAN-STYLE DARK GLASSMORPHISM MENU + FLOATING ANSWER HUD ================= */
+    let menuEl = null;
+    let hudEl = null;
+    let togglePill = null;
+    let activeTab = 'solve';
+
+    // Listen to child SCORM iframe toast & log events
+    if (typeof win.addEventListener === 'function') {
+        win.addEventListener('message', (ev) => {
+            const d = ev.data;
+            if (!d || typeof d !== 'object') return;
+            if (d.type === 'VNEDU_TOAST' && d.msg) VNEDU.toast(d.msg, d.duration || 2200);
+            if (d.type === 'VNEDU_LOG' && d.line) VNEDU.appendLog(d.line);
+        });
+    }
+
+    function syncConfigToIframes() {
+        VNEDU.media?.broadcastToIframes?.({
+            type: 'VNEDU_SYNC_CONFIG',
+            config: { features: VNEDU.features, featureConfigs: VNEDU.featureConfigs }
+        });
+    }
+
+    function injectStyles() {
+        if (document.getElementById('yanzvnedu-styles')) return;
+        const st = document.createElement('style');
+        st.id = 'yanzvnedu-styles';
+        st.textContent = `
+            #yanzvnedu-pill {
+                position: fixed; top: 14px; right: 16px; z-index: 2147483646;
+                background: linear-gradient(135deg, rgba(15,23,42,0.95), rgba(30,41,59,0.95));
+                border: 1.5px solid #38bdf8; border-radius: 999px;
+                padding: 7px 14px; cursor: pointer; display: flex; align-items: center; gap: 8px;
+                color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+                font-size: 12.5px; font-weight: 700; box-shadow: 0 6px 22px rgba(2,132,199,0.35);
+                user-select: none; transition: transform 0.15s ease;
+            }
+            #yanzvnedu-pill:hover { transform: translateY(-1px); }
+            #yanzvnedu-pill .yv-dot {
+                width: 8px; height: 8px; border-radius: 50%; background: #22c55e;
+                box-shadow: 0 0 8px #22c55e;
+            }
+            #yanzvnedu-menu {
+                position: fixed; top: 58px; right: 16px; width: 375px; max-height: 82vh;
+                z-index: 2147483646; display: none; flex-direction: column;
+                background: rgba(11, 17, 32, 0.94); backdrop-filter: blur(14px);
+                border: 1px solid rgba(56, 189, 248, 0.45); border-radius: 14px;
+                color: #e2e8f0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+                box-shadow: 0 18px 46px rgba(0,0,0,0.65); overflow: hidden;
+            }
+            #yanzvnedu-menu.open { display: flex; }
+            .yv-hdr {
+                display: flex; align-items: center; justify-content: space-between;
+                padding: 11px 14px; background: rgba(30, 41, 59, 0.78);
+                border-bottom: 1px solid rgba(148,163,184,0.18); cursor: move; user-select: none;
+            }
+            .yv-brand {
+                font-weight: 800; font-size: 14px; letter-spacing: 0.4px;
+                background: linear-gradient(90deg, #38bdf8, #818cf8, #f472b6);
+                -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+            }
+            .yv-ver { font-size: 11px; color: #94a3b8; font-weight: 600; margin-left: 6px; }
+            .yv-tabs {
+                display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
+                padding: 8px 10px 6px; background: rgba(15,23,42,0.7);
+                border-bottom: 1px solid rgba(148,163,184,0.14);
+            }
+            .yv-tab {
+                background: transparent; border: 1px solid transparent; color: #94a3b8;
+                border-radius: 8px; padding: 6px 4px; font-size: 11.5px; font-weight: 700;
+                cursor: pointer; transition: all 0.15s;
+            }
+            .yv-tab.active {
+                background: rgba(56,189,248,0.18); color: #38bdf8;
+                border-color: rgba(56,189,248,0.45);
+            }
+            .yv-body { padding: 12px 14px; overflow-y: auto; flex: 1; font-size: 12.5px; }
+            .yv-sec { display: none; flex-direction: column; gap: 9px; }
+            .yv-sec.active { display: flex; }
+            .yv-row {
+                display: flex; align-items: center; justify-content: space-between;
+                padding: 7px 10px; background: rgba(30,41,59,0.58);
+                border: 1px solid rgba(148,163,184,0.14); border-radius: 9px;
+            }
+            .yv-btn {
+                width: 100%; padding: 9px 12px; border-radius: 9px; border: none;
+                font-weight: 700; font-size: 12.5px; cursor: pointer; color: #fff;
+                background: linear-gradient(135deg, #0284c7, #4f46e5);
+                box-shadow: 0 4px 12px rgba(2,132,199,0.3); transition: opacity 0.15s;
+            }
+            .yv-btn:hover { opacity: 0.92; }
+            .yv-btn.green { background: linear-gradient(135deg, #059669, #0d9488); }
+            .yv-btn.amber { background: linear-gradient(135deg, #d97706, #ea580c); }
+            .yv-btn.ghost {
+                background: rgba(30,41,59,0.8); border: 1px solid rgba(148,163,184,0.28);
+                color: #cbd5e1; box-shadow: none;
+            }
+            .yv-inp, .yv-sel {
+                width: 100%; padding: 7px 10px; border-radius: 8px;
+                background: rgba(15,23,42,0.9); border: 1px solid rgba(56,189,248,0.35);
+                color: #f8fafc; font-size: 12px; outline: none; box-sizing: border-box;
+            }
+            .yv-status {
+                font-size: 11.5px; color: #94a3b8; background: rgba(15,23,42,0.65);
+                border-radius: 8px; padding: 7px 10px; border: 1px dashed rgba(148,163,184,0.22);
+                line-height: 1.4;
+            }
+            .yv-logs {
+                background: rgba(2,6,23,0.85); border: 1px solid rgba(148,163,184,0.18);
+                border-radius: 8px; padding: 8px; height: 210px; overflow-y: auto;
+                font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: #cbd5e1;
+                white-space: pre-wrap; word-break: break-word;
+            }
+            #yanzvnedu-hud {
+                position: fixed; bottom: 16px; left: 16px; z-index: 2147483645;
+                max-width: 380px; background: rgba(11,17,32,0.93); backdrop-filter: blur(10px);
+                border: 1px solid rgba(56,189,248,0.45); border-radius: 12px; padding: 9px 13px;
+                color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+                font-size: 12px; box-shadow: 0 10px 28px rgba(0,0,0,0.5); display: none;
+            }
+            #yanzvnedu-hud .yv-hud-ans { font-weight: 800; color: #38bdf8; font-size: 13px; margin-top: 3px; }
+            #yanzvnedu-hud .yv-hud-reason { color: #cbd5e1; font-size: 11.5px; margin-top: 5px; max-height: 110px; overflow-y: auto; border-top: 1px solid rgba(148,163,184,0.18); padding-top: 5px; }
+        `;
+        (document.head || document.documentElement).appendChild(st);
+    }
+
+    function makeDraggable(panel, handle) {
+        let dragging = false, startX = 0, startY = 0, origLeft = 0, origTop = 0;
+        handle.addEventListener('mousedown', (e) => {
+            if (e.target.tagName === 'BUTTON') return;
+            dragging = true;
+            const r = panel.getBoundingClientRect();
+            startX = e.clientX; startY = e.clientY;
+            origLeft = r.left; origTop = r.top;
+            panel.style.right = 'auto';
+            panel.style.left = origLeft + 'px';
+            panel.style.top = origTop + 'px';
+        });
+        win.addEventListener('mousemove', (e) => {
+            if (!dragging) return;
+            panel.style.left = Math.max(4, origLeft + (e.clientX - startX)) + 'px';
+            panel.style.top = Math.max(4, origTop + (e.clientY - startY)) + 'px';
+        });
+        win.addEventListener('mouseup', () => { dragging = false; });
+    }
+
+    function updateStatusBox() {
+        const box = document.getElementById('yv-status-box');
+        if (!box) return;
+        const prov = VNEDU.featureConfigs.apiKey ? VNEDU.solver?.detectProvider?.(VNEDU.featureConfigs.apiKey).toUpperCase() : 'CHƯA CÓ KEY';
+        box.innerHTML = `
+            <div>Engine: <b style="color:#38bdf8">${VNEDU.escHtml(VNEDU.state.lastEngine)}</b></div>
+            <div>Khóa học: <b>${VNEDU.escHtml(VNEDU.state.activeCourseName || 'Đang chờ nhận diện...')}</b></div>
+            <div>AI Provider: <b style="color:#4ade80">${VNEDU.escHtml(prov)}</b> · Mod: <b>${VNEDU.escHtml(VNEDU.state.moduleId || '-')}</b></div>
+        `;
+    }
+
+    function refreshLogsBox() {
+        const box = document.getElementById('yv-logs-box');
+        if (!box) return;
+        const list = VNEDU.getLogs();
+        box.textContent = list.length ? list.join('\n') : 'Chưa có nhật ký giải bài.';
+        box.scrollTop = box.scrollHeight;
+    }
+
+    function renderMenu() {
+        injectStyles();
+        if (document.getElementById('yanzvnedu-menu')) return;
+
+        togglePill = document.createElement('div');
+        togglePill.id = 'yanzvnedu-pill';
+        togglePill.innerHTML = `<span class="yv-dot"></span><span>YANZVNEDU v${VNEDU.version}</span>`;
+        togglePill.onclick = () => {
+            menuEl.classList.toggle('open');
+            updateStatusBox();
+            refreshLogsBox();
+        };
+        document.body.appendChild(togglePill);
+
+        hudEl = document.createElement('div');
+        hudEl.id = 'yanzvnedu-hud';
+        document.body.appendChild(hudEl);
+
+        menuEl = document.createElement('div');
+        menuEl.id = 'yanzvnedu-menu';
+        menuEl.innerHTML = `
+            <div class="yv-hdr" id="yv-drag-hdr">
+                <div><span class="yv-brand">YANZVNEDU</span><span class="yv-ver">v${VNEDU.version}</span></div>
+                <button id="yv-close-btn" style="background:none;border:none;color:#94a3b8;font-size:16px;cursor:pointer;">✕</button>
+            </div>
+            <div class="yv-tabs">
+                <button class="yv-tab active" data-tab="solve">Giải Bài</button>
+                <button class="yv-tab" data-tab="media">Video</button>
+                <button class="yv-tab" data-tab="config">AI & Key</button>
+                <button class="yv-tab" data-tab="logs">Logs</button>
+            </div>
+            <div class="yv-body">
+                <div class="yv-sec active" data-sec="solve">
+                    <div class="yv-status" id="yv-status-box">Đang quét vnEdu LMS...</div>
+                    <button class="yv-btn" id="yv-btn-solve-one">⚡ Giải câu / slide hiện tại</button>
+                    <button class="yv-btn green" id="yv-btn-solve-all">🚀 Giải toàn bộ bài (SCORM / Đề thi)</button>
+                    <div class="yv-row"><span>Tự động giải khi mở câu</span><input type="checkbox" id="yv-tg-autosolve"></div>
+                    <div class="yv-row"><span>Tự động điền đáp án</span><input type="checkbox" id="yv-tg-autofill"></div>
+                    <div class="yv-row"><span>Tự kiểm 2 lượt (Chính xác 100%)</span><input type="checkbox" id="yv-tg-verify"></div>
+                    <div class="yv-row"><span>Tự chuyển trang đề thi</span><input type="checkbox" id="yv-tg-autonext"></div>
+                    <div class="yv-row"><span>Tự bấm Nộp bài (SCORM)</span><input type="checkbox" id="yv-tg-autosubmit"></div>
+                    <div style="display:flex;flex-direction:column;gap:4px;">
+                        <label style="font-size:11.5px;color:#94a3b8;">Ưu tiên môn học:</label>
+                        <select class="yv-sel" id="yv-sel-subj">
+                            <option value="auto">Tự động nhận diện (Toán / Lý / Hóa / Anh...)</option>
+                            <option value="toan">Toán THPT (CTGDPT 2018)</option>
+                            <option value="ly">Vật lí THPT</option>
+                            <option value="hoa">Hóa học THPT</option>
+                            <option value="anh">Tiếng Anh THPT</option>
+                            <option value="sinh">Sinh học THPT</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="yv-sec" data-sec="media">
+                    <button class="yv-btn amber" id="yv-btn-skip-media">⏭️ Bỏ qua Video / Hoàn thành bài giảng 100%</button>
+                    <button class="yv-btn ghost" id="yv-btn-speed-16">⏩ Tăng tốc phát Video/Audio 16x</button>
+                    <button class="yv-btn ghost" id="yv-btn-next-unit">➡️ Chuyển sang bài học chưa xong tiếp theo</button>
+                    <div class="yv-row"><span>Tự động bỏ qua Video khi mở bài</span><input type="checkbox" id="yv-tg-autoskip"></div>
+                    <div class="yv-row"><span>Tự chuyển bài tiếp sau khi đạt 100%</span><input type="checkbox" id="yv-tg-nextlesson"></div>
+                    <div class="yv-row"><span>Chống tạm dừng / chống mất focus</span><input type="checkbox" id="yv-tg-antifocus"></div>
+                </div>
+
+                <div class="yv-sec" data-sec="config">
+                    <div style="display:flex;flex-direction:column;gap:5px;">
+                        <label style="font-size:11.5px;color:#94a3b8;">API Key AI (Gemini / Groq / OpenRouter / DeepSeek / Cerebras / NVIDIA):</label>
+                        <input class="yv-inp" type="password" id="yv-inp-apikey" placeholder="Dán AIza... / gsk_... / sk-or-... (tự lưu ngay)">
+                    </div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+                        <button class="yv-btn" id="yv-btn-test-key">🧪 Test API Key</button>
+                        <button class="yv-btn ghost" id="yv-btn-show-key">👁️ Hiện/Ẩn Key</button>
+                    </div>
+                    <div style="display:flex;flex-direction:column;gap:4px;">
+                        <label style="font-size:11.5px;color:#94a3b8;">Chế độ giải AI:</label>
+                        <select class="yv-sel" id="yv-sel-mode">
+                            <option value="accurate">Chính xác tuyệt đối (2-Pass Verification)</option>
+                            <option value="turbo">Tốc độ cao (1-Pass Turbo)</option>
+                        </select>
+                    </div>
+                    <div class="yv-row"><span>Hiện HUD đáp án nổi</span><input type="checkbox" id="yv-tg-hud"></div>
+                    <div class="yv-status">Mẹo: Bài SCORM [BÀI HỌC SỐ] (Toán, Tiếng Anh) tự giải Tier 0 100% KHÔNG cần API Key. Đề thi kiểm tra (COC) nên dùng Gemini (AIza...) để đọc đồ thị/hình ảnh chuẩn nhất.</div>
+                </div>
+
+                <div class="yv-sec" data-sec="logs">
+                    <div class="yv-logs" id="yv-logs-box"></div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+                        <button class="yv-btn ghost" id="yv-btn-copy-logs">📋 Copy Logs</button>
+                        <button class="yv-btn ghost" id="yv-btn-clear-logs">🗑️ Xóa Logs</button>
+                    </div>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(menuEl);
+        makeDraggable(menuEl, document.getElementById('yv-drag-hdr'));
+
+        // Tab switching
+        menuEl.querySelectorAll('.yv-tab').forEach(btn => {
+            btn.onclick = () => {
+                activeTab = btn.dataset.tab;
+                menuEl.querySelectorAll('.yv-tab').forEach(b => b.classList.toggle('active', b === btn));
+                menuEl.querySelectorAll('.yv-sec').forEach(s => s.classList.toggle('active', s.dataset.sec === activeTab));
+                if (activeTab === 'logs') refreshLogsBox();
+                updateStatusBox();
+            };
+        });
+
+        document.getElementById('yv-close-btn').onclick = () => menuEl.classList.remove('open');
+
+        // Action buttons
+        document.getElementById('yv-btn-solve-one').onclick = () => VNEDU.exam?.solveVisibleQuestions?.(false);
+        document.getElementById('yv-btn-solve-all').onclick = () => VNEDU.exam?.solveVisibleQuestions?.(true);
+        document.getElementById('yv-btn-skip-media').onclick = () => VNEDU.media?.skipCurrentMediaUnit?.();
+        document.getElementById('yv-btn-speed-16').onclick = () => VNEDU.media?.setVideoPlaybackSpeed?.(16);
+        document.getElementById('yv-btn-next-unit').onclick = () => VNEDU.media?.clickNextIncompleteCourseUnit?.();
+
+        // Bind checkboxes
+        const bindToggle = (elId, key) => {
+            const el = document.getElementById(elId);
+            if (!el) return;
+            el.checked = !!VNEDU.features[key];
+            el.onchange = () => {
+                VNEDU.features[key] = el.checked;
+                VNEDU.saveConfig();
+                syncConfigToIframes();
+            };
+        };
+        bindToggle('yv-tg-autosolve', 'autoSolve');
+        bindToggle('yv-tg-autofill', 'autoFill');
+        bindToggle('yv-tg-verify', 'doubleCheck');
+        bindToggle('yv-tg-autonext', 'autoNextQuestion');
+        bindToggle('yv-tg-autosubmit', 'autoSubmit');
+        bindToggle('yv-tg-autoskip', 'autoSkipVideo');
+        bindToggle('yv-tg-nextlesson', 'autoNextLesson');
+        bindToggle('yv-tg-antifocus', 'antiFocusGuard');
+        bindToggle('yv-tg-hud', 'showHud');
+
+        // Bind selects & API key instant auto-save
+        const selSubj = document.getElementById('yv-sel-subj');
+        selSubj.value = VNEDU.featureConfigs.subjectHint || 'auto';
+        selSubj.onchange = () => { VNEDU.featureConfigs.subjectHint = selSubj.value; VNEDU.saveConfig(); syncConfigToIframes(); };
+
+        const selMode = document.getElementById('yv-sel-mode');
+        selMode.value = VNEDU.featureConfigs.questionMode || 'accurate';
+        selMode.onchange = () => { VNEDU.featureConfigs.questionMode = selMode.value; VNEDU.saveConfig(); syncConfigToIframes(); };
+
+        const inpKey = document.getElementById('yv-inp-apikey');
+        inpKey.value = VNEDU.featureConfigs.apiKey || '';
+        inpKey.oninput = () => {
+            VNEDU.featureConfigs.apiKey = inpKey.value.trim();
+            VNEDU.saveConfig();
+            syncConfigToIframes();
+            updateStatusBox();
+        };
+
+        document.getElementById('yv-btn-show-key').onclick = () => {
+            inpKey.type = inpKey.type === 'password' ? 'text' : 'password';
+        };
+        document.getElementById('yv-btn-test-key').onclick = async () => {
+            VNEDU.toast('🧪 Đang kiểm tra kết nối API Key...', 1500);
+            const r = await VNEDU.solver?.testAiKey?.();
+            if (r?.ok) VNEDU.toast(`✅ Key OK (${r.provider.toUpperCase()} · ${r.model || 'ready'})!`, 2600);
+            else VNEDU.toast(`❌ Lỗi Key: ${r?.error || 'Không hợp lệ'}`, 3200);
+        };
+        document.getElementById('yv-btn-copy-logs').onclick = () => {
+            try { navigator.clipboard.writeText(VNEDU.getLogs().join('\n')); VNEDU.toast('📋 Đã copy nhật ký!', 1500); } catch (e) {}
+        };
+        document.getElementById('yv-btn-clear-logs').onclick = () => { VNEDU.clearLogs(); refreshLogsBox(); };
+
+        // Hotkeys: Alt+H or Insert toggles menu; Alt+S solves current; Alt+V skips video
+        document.addEventListener('keydown', (e) => {
+            if ((e.altKey && e.key.toLowerCase() === 'h') || e.key === 'Insert') {
+                e.preventDefault();
+                menuEl.classList.toggle('open');
+                updateStatusBox();
+            } else if (e.altKey && e.key.toLowerCase() === 's') {
+                e.preventDefault();
+                VNEDU.exam?.solveVisibleQuestions?.(false);
+            } else if (e.altKey && e.key.toLowerCase() === 'v') {
+                e.preventDefault();
+                VNEDU.media?.skipCurrentMediaUnit?.();
+            }
+        });
+
+        // Floating HUD updates
+        VNEDU.events.on('questionSolved', (meta) => {
+            updateStatusBox();
+            if (!VNEDU.features.showHud || !hudEl) return;
+            hudEl.style.display = 'block';
+            hudEl.innerHTML = `
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                    <span style="font-size:11px;color:#94a3b8;font-weight:700;">${VNEDU.escHtml(meta.tier || 'Solved')}</span>
+                    <button id="yv-hud-close" style="background:none;border:none;color:#94a3b8;cursor:pointer;font-size:12px;">✕</button>
+                </div>
+                <div class="yv-hud-ans">➔ ${VNEDU.escHtml(String(meta.answer || ''))}</div>
+                ${meta.reason ? `<div class="yv-hud-reason">${VNEDU.escHtml(meta.reason)}</div>` : ''}
+            `;
+            const closeBtn = document.getElementById('yv-hud-close');
+            if (closeBtn) closeBtn.onclick = () => { hudEl.style.display = 'none'; };
+        });
+
+        VNEDU.events.on('logAdded', () => { if (activeTab === 'logs') refreshLogsBox(); });
+        VNEDU.events.on('configHydrated', () => {
+            if (inpKey && VNEDU.featureConfigs.apiKey) inpKey.value = VNEDU.featureConfigs.apiKey;
+            updateStatusBox();
+        });
+
+        updateStatusBox();
+    }
+
+    VNEDU.onBodyReady(renderMenu);
+    VNEDU.ui = { renderMenu, updateStatusBox };
+})(typeof window !== 'undefined' ? window : globalThis);
