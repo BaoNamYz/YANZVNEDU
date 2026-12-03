@@ -1,4 +1,4 @@
-/* YANZVNEDU v1.0.1 - VNPT vnEdu LMS Auto-Solver & Video Skip */
+/* YANZVNEDU v1.0.2 - VNPT vnEdu LMS Auto-Solver & Video Skip */
 (function() {
     const _w = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
     const _sym = Symbol.for('yanz.vnedu.core');
@@ -353,7 +353,7 @@
     const savedCfg = loadSavedConfig() || {};
 
     const vneduState = {
-        version: '1.0.1',
+        version: '1.0.2',
         isLiveOrigin,
         isTopFrame,
         isScormHost,
@@ -1826,8 +1826,8 @@
 
             if (o.kind === 'textinput' && o.id && o.bindto) {
                 const varName = String(o.bindto).replace(/^_player\.#?/, '');
-                if (varName && !seenInput.has(`${o.id}:${varName}`)) {
-                    seenInput.add(`${o.id}:${varName}`);
+                if (varName && !seenInput.has(varName)) {
+                    seenInput.add(varName);
                     textInputs.push({
                         modelId: String(o.id),
                         varName,
@@ -1896,32 +1896,60 @@
     }
 
     function clickStorylineModel(modelId) {
-        const target =
-            document.querySelector(`[data-model-id="${modelId}"]`) ||
+        // 1. Primary: Storyline AccRadio / AccCheckbox / AccButton (#acc-<modelId>)
+        // Directly triggers Storyline's React onClick, visual selected dot, AND _player variable triggers!
+        const acc =
             document.getElementById(`acc-${modelId}`) ||
-            document.querySelector(`[data-dv_ref="${modelId}"]`);
+            document.querySelector(`input[data-represents$=".${modelId}"], button[data-represents$=".${modelId}"]`);
+        if (acc) {
+            try {
+                acc.focus?.();
+                acc.click();
+                return true;
+            } catch (e) {}
+        }
+
+        // 2. Fallback: non-zero-rect clickable SVG hit-target inside [data-model-id]
+        const nodes = Array.from(document.querySelectorAll(`[data-model-id="${modelId}"]`));
+        let target = null;
+        for (const n of nodes) {
+            const sub = Array.from(n.querySelectorAll('[data-accepts="events"]')).find(el => {
+                const r = el.getBoundingClientRect();
+                return r.width > 2 && r.height > 2;
+            });
+            if (sub) { target = sub; break; }
+            const r = n.getBoundingClientRect();
+            if (r.width > 2 && r.height > 2) target = n;
+        }
+        if (!target) target = nodes[0] || document.querySelector(`[data-dv_ref="${modelId}"]`);
         if (!target) return false;
 
         try {
             const rect = target.getBoundingClientRect();
             const cx = rect.left + rect.width / 2;
             const cy = rect.top + rect.height / 2;
-            const opts = { bubbles: true, cancelable: true, clientX: cx, clientY: cy, view: win };
+            const opts = { bubbles: true, cancelable: true, clientX: cx, clientY: cy, view: win, button: 0, buttons: 1 };
             target.dispatchEvent(new PointerEvent('pointerdown', opts));
             target.dispatchEvent(new MouseEvent('mousedown', opts));
-            target.dispatchEvent(new PointerEvent('pointerup', opts));
-            target.dispatchEvent(new MouseEvent('mouseup', opts));
-            target.dispatchEvent(new MouseEvent('click', opts));
-            // Also check accessible radio/checkbox shadow control if present
-            const acc = document.getElementById(`acc-${modelId}`);
-            if (acc && acc !== target && (acc.type === 'radio' || acc.type === 'checkbox') && !acc.checked) {
-                acc.checked = true;
-                acc.dispatchEvent(new Event('change', { bubbles: true }));
-            }
+            target.dispatchEvent(new PointerEvent('pointerup', { ...opts, buttons: 0 }));
+            target.dispatchEvent(new MouseEvent('mouseup', { ...opts, buttons: 0 }));
+            target.dispatchEvent(new MouseEvent('click', { ...opts, buttons: 0 }));
             return true;
         } catch (e) {
             return false;
         }
+    }
+
+    async function waitForStorylineControl(modelId, maxWaitMs = 1500) {
+        const start = Date.now();
+        while (Date.now() - start < maxWaitMs) {
+            if (document.getElementById(`acc-${modelId}`) ||
+                document.querySelector(`input[data-represents$=".${modelId}"], [data-model-id="${modelId}"]`)) {
+                return true;
+            }
+            await VNEDU.delay(100);
+        }
+        return false;
     }
 
     function setStorylineInput(modelId, varName, value) {
@@ -1974,19 +2002,21 @@
             let acted = 0;
             const summary = [];
             for (const mid of plan.clickModelIds) {
+                await waitForStorylineControl(mid, 1400);
                 if (clickStorylineModel(mid)) {
                     acted++;
                     summary.push(`Click[${mid}]`);
-                    await VNEDU.delay(140);
+                    await VNEDU.delay(150);
                 }
             }
             for (const ti of plan.textInputs) {
+                await waitForStorylineControl(ti.modelId, 1400);
                 const ans = ti.answer ?? shortAnswerKeyMap.get(ti.varName);
                 if (ans !== null && ans !== undefined && ans !== '') {
                     if (setStorylineInput(ti.modelId, ti.varName, ans)) {
                         acted++;
                         summary.push(`${ti.varName}="${ans}"`);
-                        await VNEDU.delay(140);
+                        await VNEDU.delay(150);
                     }
                 }
             }
@@ -2068,24 +2098,61 @@
         let solvedSlides = 0;
         try {
             await ensureScoringSlidesLoaded();
-            const outlineItems = Array.from(document.querySelectorAll('[role="treeitem"]'));
+            const outlineItems = Array.from(document.querySelectorAll('li[role="treeitem"]'));
+            let submitItem = null;
+
             if (outlineItems.length > 0) {
                 for (const item of outlineItems) {
-                    const txt = String(item.innerText || item.textContent || '').trim();
+                    const txt = String(item.querySelector('.cs-listitem')?.innerText || item.innerText || item.textContent || '').split('\n')[0].trim();
+                    if (!txt || /^phần\s+[ivx]+/i.test(txt)) continue;
                     if (/nộp bài|submit|kết quả/i.test(txt)) {
-                        if (autoSubmit) {
-                            item.click();
-                            await VNEDU.delay(600);
-                            const submitShape = document.querySelector('[data-acc-text*="Nộp"], [data-acc-text*="NỘP"], [aria-label*="Nộp"]');
-                            if (submitShape) submitShape.click();
-                        }
+                        submitItem = item;
                         continue;
                     }
-                    if (/^phần\s+[ivx]+/i.test(txt)) continue;
-                    item.click();
-                    await VNEDU.delay(550);
+                    const prevId = getActiveStorylineSlideId();
+                    const clickTarget = item.querySelector('.cs-listitem, .list-item-link, a, button') || item;
+                    clickTarget.click();
+                    // Wait for slide transition to mount
+                    for (let w = 0; w < 15; w++) {
+                        await VNEDU.delay(120);
+                        const nowId = getActiveStorylineSlideId();
+                        if (nowId && (nowId !== prevId || w >= 4)) break;
+                    }
+                    await VNEDU.delay(250);
                     const res = await solveCurrentStorylineSlide();
                     if (res.solved) solvedSlides++;
+                }
+
+                if (autoSubmit && submitItem) {
+                    const clickTarget = submitItem.querySelector('.cs-listitem, .list-item-link, a, button') || submitItem;
+                    clickTarget.click();
+                    await VNEDU.delay(850);
+                    // Identify the exact submit button from the NỘP BÀI slide's Base Layer AST (never click reset_player/close_player!)
+                    const subSlideId = getActiveStorylineSlideId();
+                    let subSlideJson = subSlideId ? slideDataCache.get(subSlideId) : null;
+                    if (subSlideId && !subSlideJson) subSlideJson = await fetchStorylineJson(`html5/data/js/${subSlideId}.js`);
+                    let submitModelId = '';
+                    const baseObjs = subSlideJson?.slideLayers?.[0]?.objects || subSlideJson?.objects || [];
+                    for (const o of baseObjs) {
+                        const evStr = JSON.stringify(o?.events || []);
+                        if (o?.id && evStr.includes('show_slidelayer') && !evStr.includes('reset_player') && !evStr.includes('close_player')) {
+                            submitModelId = String(o.id);
+                            break;
+                        }
+                    }
+                    if (submitModelId) {
+                        await waitForStorylineControl(submitModelId, 1200);
+                        clickStorylineModel(submitModelId);
+                    } else {
+                        const subBtn =
+                            document.querySelector('button.acc-shadow-el.acc-button[id^="acc-"]') ||
+                            document.querySelector('[data-acc-text*="Nộp"], [data-acc-text*="NỘP"], [aria-label*="Nộp"]');
+                        if (subBtn) {
+                            subBtn.focus?.();
+                            subBtn.click();
+                        }
+                    }
+                    await VNEDU.delay(700);
                 }
             } else {
                 // Linear #next walk fallback
@@ -2096,7 +2163,7 @@
                     const nextBtn = document.getElementById('next');
                     if (!nextBtn || nextBtn.disabled || nextBtn.getAttribute('aria-disabled') === 'true') break;
                     nextBtn.click();
-                    await VNEDU.delay(650);
+                    await VNEDU.delay(700);
                     if (getActiveStorylineSlideId() === prevId) break;
                 }
             }
@@ -2105,6 +2172,19 @@
         } finally {
             isAutoRunningScorm = false;
         }
+    }
+
+    // Auto-solve active SCORM slide automatically when user enabled "Tự động giải khi mở câu"
+    const autoSolvedSlides = new Set();
+    if (VNEDU.isScormHost || /story|index_lms/i.test(location.pathname || '')) {
+        VNEDU.timers.setInterval(() => {
+            if (!VNEDU.features.autoSolve || isAutoRunningScorm) return;
+            const sid = getActiveStorylineSlideId();
+            if (sid && !autoSolvedSlides.has(sid)) {
+                autoSolvedSlides.add(sid);
+                solveCurrentStorylineSlide();
+            }
+        }, 1200);
     }
 
     /* 6. Cross-frame command listener (Parent HUD -> Outer SCORM wrapper -> Inner Storyline iframe) */

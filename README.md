@@ -1,4 +1,4 @@
-# YANZVNEDU v1.0.1 — vnEdu LMS Auto-Solver & Video Skip
+# YANZVNEDU v1.0.2 — vnEdu LMS Auto-Solver & Video Skip
 
 Tool hỗ trợ học tập và giải bài toàn diện trên hệ thống **VNPT vnEdu LMS (`*.lms.vnedu.vn`)**, thiết kế theo kiến trúc modular của YANZKHAN:
 

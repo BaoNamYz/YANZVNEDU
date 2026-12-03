@@ -344,7 +344,7 @@
     const savedCfg = loadSavedConfig() || {};
 
     const vneduState = {
-        version: '1.0.1',
+        version: '1.0.2',
         isLiveOrigin,
         isTopFrame,
         isScormHost,
