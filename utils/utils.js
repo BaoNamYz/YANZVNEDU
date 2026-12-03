@@ -270,51 +270,131 @@
         }
     }
 
-    /* ================= SAME-ORIGIN AUTHENTICATED VNEDU API HELPER ================= */
-    function readVneduJwt() {
-        if (vneduState.state.jwtToken) return vneduState.state.jwtToken;
+    /* ================= SAME-ORIGIN AUTHENTICATED VNEDU API HELPER (PHP multipart/form-data + raw JWT) ================= */
+    function readVneduAuth() {
+        let jwt = vneduState.state.jwtToken || '';
+        let userId = vneduState.state.userId || '';
         try {
             for (const store of [localStorage, sessionStorage]) {
+                const rawAuthen = store.getItem('authen');
+                if (rawAuthen && rawAuthen.startsWith('{')) {
+                    try {
+                        const j = JSON.parse(rawAuthen);
+                        if (!jwt && j?.jwtToken) jwt = String(j.jwtToken);
+                        if (!userId && (j?.user?.id || j?.userId || j?.id)) {
+                            userId = String(j.user?.id || j.userId || j.id);
+                        }
+                    } catch (e) {}
+                }
+                if (jwt && userId) break;
                 for (let i = 0; i < store.length; i++) {
                     const k = store.key(i);
                     const v = store.getItem(k) || '';
-                    if (/^(token|jwt|access_token|auth)/i.test(k) && v.length > 20) {
-                        const clean = v.replace(/^"|"$/g, '');
-                        if (clean.split('.').length === 3) return clean;
-                    }
-                    if (v.startsWith('{') && v.includes('jwtToken')) {
+                    if (!jwt && v.startsWith('{') && v.includes('jwtToken')) {
                         try {
                             const j = JSON.parse(v);
-                            if (j?.jwtToken) return String(j.jwtToken);
+                            if (j?.jwtToken) jwt = String(j.jwtToken);
+                            if (!userId && (j?.user?.id || j?.userId)) userId = String(j.user?.id || j.userId);
                         } catch (e) {}
+                    }
+                    if (!jwt && /^(token|jwt|access_token|auth)$/i.test(k) && v.length > 20) {
+                        jwt = v.replace(/^"|"$/g, '');
                     }
                 }
             }
         } catch (e) {}
-        return '';
+        // Fallback: grab _t token from SCORM player iframe query string
+        if (!jwt) {
+            try {
+                const fr = document.querySelector('iframe[src*="_t="]');
+                if (fr?.src) {
+                    const t = new URL(fr.src, location.href).searchParams.get('_t');
+                    if (t) jwt = t;
+                }
+            } catch (e) {}
+        }
+        // Decode JWT payload (handles vnEdu "<64-hex>;<header>.<payload>.<sig>" format) to recover userId if still missing
+        if (jwt && !userId) {
+            try {
+                const seg = jwt.includes(';') ? jwt.split(';').pop() : jwt;
+                const parts = seg.split('.');
+                if (parts.length >= 2) {
+                    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+                    const p = JSON.parse(atob(b64));
+                    const uid = p?.user_id || p?.userId || p?.id || p?.sub || p?.data?.id;
+                    if (uid) userId = String(uid);
+                }
+            } catch (e) {}
+        }
+        if (jwt && !vneduState.state.jwtToken) vneduState.state.jwtToken = jwt;
+        if (userId && !vneduState.state.userId) vneduState.state.userId = userId;
+        return { jwt: jwt.replace(/^Bearer\s+/i, '').trim(), userId };
     }
 
-    async function callVneduApi(path, data = {}, method = 'POST') {
+    function readVneduJwt() {
+        return readVneduAuth().jwt;
+    }
+
+    function readVneduUserId() {
+        return readVneduAuth().userId;
+    }
+
+    function appendToFormData(fd, prefix, val) {
+        if (val === undefined || val === null) return;
+        if (Array.isArray(val)) {
+            val.forEach((item, idx) => appendToFormData(fd, `${prefix}[${idx}]`, item));
+        } else if (typeof val === 'object' && !(val instanceof Blob) && !(val instanceof File)) {
+            for (const [k, v] of Object.entries(val)) {
+                appendToFormData(fd, prefix ? `${prefix}[${k}]` : k, v);
+            }
+        } else {
+            fd.append(prefix, String(val));
+        }
+    }
+
+    function objectToFormData(obj) {
+        const fd = new FormData();
+        if (obj && typeof obj === 'object') {
+            for (const [k, v] of Object.entries(obj)) {
+                appendToFormData(fd, k, v);
+            }
+        }
+        return fd;
+    }
+
+    async function callVneduApi(path, data = {}, method = 'POST', _retried = false) {
         const url = /^https?:\/\//i.test(path) ? path : `${location.origin}${path.startsWith('/') ? path : '/' + path}`;
-        const headers = {
-            'Content-Type': 'application/json',
-            'X-Requested-With': 'XMLHttpRequest'
-        };
+        const upperMethod = String(method || 'POST').toUpperCase();
+        const headers = { 'X-Requested-With': 'XMLHttpRequest' };
+        // vnEdu LMS Axios sends raw jwtToken in Authorization (NO "Bearer " prefix!) + multipart/form-data FormData body
         const jwt = readVneduJwt();
-        if (jwt) headers['Authorization'] = `Bearer ${jwt}`;
+        if (jwt) headers['Authorization'] = jwt;
         try {
             const fetchFn = (!isLiveOrigin && typeof win.fetch === 'function')
                 ? win.fetch.bind(win)
                 : (nativeFetch || win.fetch.bind(win));
+            const body = (upperMethod === 'GET' || upperMethod === 'HEAD')
+                ? undefined
+                : (data instanceof FormData ? data : objectToFormData(data));
             const resp = await fetchFn(url, {
-                method,
+                method: upperMethod,
                 headers,
                 credentials: 'include',
-                body: method.toUpperCase() === 'GET' ? undefined : JSON.stringify(data)
+                body
             });
             const txt = await resp.text();
-            try { return { ok: resp.ok, status: resp.status, data: JSON.parse(txt), raw: txt }; }
-            catch (e) { return { ok: resp.ok, status: resp.status, data: null, raw: txt }; }
+            let parsed = null;
+            try { parsed = JSON.parse(txt); } catch (e) {}
+            // Auto-refresh expired JWT token once (mirrors vnEdu Axios response interceptor)
+            if (!_retried && parsed && parsed.success === false && parsed.type === 'require_login' && jwt && !url.includes('refreshToken')) {
+                const ref = await callVneduApi('/service/security/refreshToken', {}, 'POST', true);
+                const newTok = ref?.data?.data?.jwtToken || ref?.data?.jwtToken;
+                if (newTok) {
+                    vneduState.state.jwtToken = String(newTok);
+                    return await callVneduApi(path, data, method, true);
+                }
+            }
+            return { ok: resp.ok, status: resp.status, data: parsed, raw: txt };
         } catch (err) {
             return { ok: false, status: 0, data: null, error: err?.message || String(err) };
         }
@@ -344,7 +424,7 @@
     const savedCfg = loadSavedConfig() || {};
 
     const vneduState = {
-        version: '1.0.4',
+        version: '1.0.5',
         isLiveOrigin,
         isTopFrame,
         isScormHost,
@@ -366,7 +446,10 @@
             requestExternal,
             nativeFetch,
             callVneduApi,
+            objectToFormData,
+            readVneduAuth,
             readVneduJwt,
+            readVneduUserId,
             storageGet,
             storageSet
         },

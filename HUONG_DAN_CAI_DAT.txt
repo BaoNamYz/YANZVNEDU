@@ -1,5 +1,5 @@
 =========================================================
-HUONG DAN CAI DAT YANZVNEDU v1.0.4 (vnEdu LMS)
+HUONG DAN CAI DAT YANZVNEDU v1.0.5 (vnEdu LMS)
 =========================================================
 
 CACH 1: Chrome / Edge / Coc Coc Extension (KHUYEN DUNG TREN PC)

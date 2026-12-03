@@ -252,7 +252,7 @@
                 log('17. Gemini Vision + thinkingBudget=2048 + 2-Pass Verification overrides wrong Pass 1 math answer ("-2" -> "2")',
                     calls17 === 2 && gotImg17 && gotThink17 && gotVerify17 && r17?.answer === '2' && r17?.index === 1);
 
-                // 18. Video Module 6 Skip + Anti-Seek is_abnormal===1 safe <5s step fallback
+                // 18. Video Module 6 Skip + Anti-Seek is_abnormal===1 safe <5s step fallback (multipart/form-data FormData!)
                 const prevFetch18 = window.fetch;
                 const sent18 = [];
                 window.VNEDU.state.courseId = 'c18';
@@ -262,18 +262,24 @@
                 window.VNEDU.state.moduleId = '6';
                 window.VNEDU.state.activeVideoMeta = { type: 'native_video', lessonVideoId: 'v18', duration: 20 };
                 window.fetch = async (url, opts) => {
-                    const body = JSON.parse(opts?.body || '{}');
-                    sent18.push(body.data);
+                    const fd = opts?.body;
+                    const entry = fd instanceof FormData ? {
+                        isFormData: true,
+                        time_suspend: Number(fd.get('data[time_suspend]')),
+                        action: fd.get('data[action]') || '',
+                        lesson_video_id: fd.get('data[lesson_video_id]')
+                    } : { isFormData: false };
+                    sent18.push(entry);
                     if (sent18.length === 1) {
                         return { ok: true, status: 200, text: async () => JSON.stringify({ success: false, data: { is_abnormal: 1, last_time_action: 12 } }) };
                     }
-                    const prog = Math.min(100, Math.round((body.data.time_suspend / 20) * 100));
+                    const prog = Math.min(100, Math.round((entry.time_suspend / 20) * 100));
                     return { ok: true, status: 200, text: async () => JSON.stringify({ success: true, data: { progress: prog, completion_state: prog >= 100 ? 1 : 0 } }) };
                 };
                 const ok18 = await window.VNEDU.media.skipNativeVideoModule6();
                 window.fetch = prevFetch18;
-                log('18. Video Module 6 handles backend is_abnormal===1 by stepping safely in 4s chunks to 100% (no action:"seek")',
-                    ok18 === true && sent18.length === 3 && sent18[1].time_suspend === 16 && sent18[2].time_suspend === 20 && !sent18.some(x => x.action === 'seek'));
+                log('18. Video Module 6 sends PHP FormData & handles is_abnormal===1 by stepping safely in 4s chunks to 100% (no action:"seek")',
+                    ok18 === true && sent18.length === 3 && sent18.every(x => x.isFormData) && sent18[1].time_suspend === 16 && sent18[2].time_suspend === 20 && !sent18.some(x => x.action === 'seek'));
 
                 // 19. Module 12 (Embed), Module 23 (Audio), Module 3 (Slide/PDF), Module 7 (Document) 100% completion
                 const prevFetch19 = window.fetch;
@@ -402,7 +408,53 @@
                     window.VNEDU.state.moduleId === '5' && window.VNEDU.state.activeScormMeta?.scormIdActive === 'sc23' &&
                     !!mobileBtn23 && styleCss23.includes('calc(100vw - 20px)'));
 
-                const allPassed = failCount === 0 && passCount >= 23;
+                // 24. vnEdu real PHP FormData + raw Authorization (no Bearer!) + SCORM SendResult + checkbox-circle-select sidebar skip
+                const prevFetch24 = window.fetch;
+                const prevAuthen24 = localStorage.getItem('authen');
+                localStorage.setItem('authen', JSON.stringify({ jwtToken: 'deadbeef1234;eyJhbGciOiJIUzI1NiJ9.eyJpZCI6IjkwMDEifQ.sig' }));
+                window.VNEDU.state.jwtToken = '';
+                window.VNEDU.state.userId = '';
+                window.VNEDU.state.courseId = 'c24';
+                window.VNEDU.state.courseModuleId = 'cm24';
+                window.VNEDU.state.itemId = 'it24';
+                window.VNEDU.state.moduleId = '5';
+                window.VNEDU.state.activeScormMeta = { scormIdActive: 'sc24', scormVersion: '2004 4th Edition' };
+                let gotAuth24 = '', gotStatus24 = '', gotProg24 = '', gotSendResult24 = false;
+                const onMsg24 = (ev) => {
+                    if (ev.data?.message === 'SendResult' && ev.data?.data?.dataUserInterActive?.lesson_status === 'completed') {
+                        gotSendResult24 = true;
+                    }
+                };
+                window.addEventListener('message', onMsg24);
+                window.fetch = async (url, opts) => {
+                    gotAuth24 = opts?.headers?.Authorization || '';
+                    if (opts?.body instanceof FormData) {
+                        gotStatus24 = opts.body.get('data[lesson_status]') || '';
+                        gotProg24 = opts.body.get('data[progress_measure]') || '';
+                    }
+                    return { ok: true, status: 200, text: async () => JSON.stringify({ success: true, data: { progress: 100, completion_state: 1 } }) };
+                };
+                await window.VNEDU.media.skipScormModule5(100);
+                await window.VNEDU.delay(50);
+                window.removeEventListener('message', onMsg24);
+                window.fetch = prevFetch24;
+                if (prevAuthen24 === null) localStorage.removeItem('authen'); else localStorage.setItem('authen', prevAuthen24);
+
+                sb.innerHTML = `
+                    <button id="hocLieu-done1" class="bg-xanh"><img alt="checkbox-circle-select" src="/app/assets/img/checkbox-circle-select.svg">Bài 1</button>
+                    <button id="hocLieu-done2"><img alt="checkbox-circle-select" src="/app/assets/img/checkbox-circle-select.svg">Bài 2</button>
+                    <button id="hocLieu-todo3"><img src="/app/assets/img/video-lesson.svg">Bài 3</button>
+                `;
+                let clicked24 = '';
+                document.getElementById('hocLieu-todo3').addEventListener('click', () => { clicked24 = 'todo3'; });
+                window.VNEDU.state.courseModuleId = '';
+                window.VNEDU.media.clickNextIncompleteCourseUnit();
+                log('24. vnEdu PHP FormData + raw Authorization (no Bearer) + SCORM SendResult + checkbox-circle-select skip',
+                    gotAuth24 === 'deadbeef1234;eyJhbGciOiJIUzI1NiJ9.eyJpZCI6IjkwMDEifQ.sig' &&
+                    gotStatus24 === 'completed' && gotProg24 === '1' &&
+                    gotSendResult24 === true && clicked24 === 'todo3');
+
+                const allPassed = failCount === 0 && passCount >= 24;
                 document.title = allPassed ? 'YANZVNEDU_E2E_PASSED' : 'YANZVNEDU_E2E_FAILED';
                 log(`\nSUMMARY: ${passCount} PASSED, ${failCount} FAILS. STATUS: ${document.title}`, allPassed);
             } catch (err) {

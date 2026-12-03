@@ -1,5 +1,5 @@
 =========================================================
-CODE JAVASCRIPT DAN TREN DIEN THOAI - YANZVNEDU v1.0.4
+CODE JAVASCRIPT DAN TREN DIEN THOAI - YANZVNEDU v1.0.5
 (Dung cho Chrome / Safari / Coc Coc / Kiwi / Via Mobile & F12 PC)
 =========================================================
 
@@ -19,7 +19,7 @@ CACH DUNG TREN DIEN THOAI (ANDROID / IPHONE):
      - URL / Dia chi: Dan 1 dong code `javascript:fetch(...)` o tren -> bam Luu.
   3. Dang nhap vao https://thptduongdong.lms.vnedu.vn/ va mo bai hoc / de thi.
   4. Cham vao thanh dia chi web, go chu: YANZVNEDU -> bam vao dau trang hien ra ben duoi.
-  5. Nut "YANZVNEDU v1.0.4" se hien goc phai tren! (Keo tha bang ngon tay duoc).
+  5. Nut "YANZVNEDU v1.0.5" se hien goc phai tren! (Keo tha bang ngon tay duoc).
 
 * Cach B — Dan truc tiep vao thanh dia chi:
   1. Mo trang bai hoc vnEdu -> cham thanh dia chi web -> dan dong code o tren.

@@ -636,25 +636,32 @@
             if (d?.user?.id || d?.student_id) VNEDU.state.userId = String(d.user?.id || d.student_id);
 
             // 2. Course outline (/service/course/enjoin)
-            if (u.includes('/service/course/enjoin') || (d?.course && d?.courseFolder)) {
+            if (u.includes('/service/course/enjoin') || (d?.course && (d?.courseHoclieus || d?.courseFolder))) {
                 if (d.course?.id) VNEDU.state.courseId = String(d.course.id);
                 if (d.course?.name) VNEDU.state.activeCourseName = String(d.course.name);
                 if (d.course?.mon_hoc_name || d.course?.subject_name) VNEDU.state.activeSubject = String(d.course.mon_hoc_name || d.course.subject_name);
                 const units = [];
+                const seenUnit = new Set();
                 (function walkUnits(obj) {
                     if (!obj || typeof obj !== 'object') return;
                     if (Array.isArray(obj)) { obj.forEach(walkUnits); return; }
                     if (obj.module_id && (obj.id || obj.hoc_lieu_id || obj.course_module_id)) {
-                        units.push({
-                            id: String(obj.id || obj.hoc_lieu_id || ''),
-                            courseModuleId: String(obj.course_module_id || obj.id || ''),
-                            moduleId: String(obj.module_id),
-                            name: String(obj.name || obj.title || ''),
-                            completeState: Number(obj.complete_state || 0)
-                        });
+                        const uid = String(obj.id || obj.hoc_lieu_id || obj.instance || '');
+                        const cmId = String(obj.course_module_id || obj.cm_id || (obj.instance ? obj.id : '') || '');
+                        const key = `${uid}:${cmId}`;
+                        if (!seenUnit.has(key)) {
+                            seenUnit.add(key);
+                            units.push({
+                                id: uid,
+                                courseModuleId: cmId || uid,
+                                moduleId: String(obj.module_id),
+                                name: String(obj.name || obj.title || ''),
+                                completeState: Number(obj.complete_state || 0)
+                            });
+                        }
                     }
                     Object.values(obj).forEach(walkUnits);
-                })(d.courseFolder || d.sections || []);
+                })(d.courseHoclieus || d.courseFolder || d.sections || []);
                 if (units.length > 0) VNEDU.state.courseUnits = units;
             }
 
@@ -713,28 +720,37 @@
             if (u.includes('lessonPresentation/study') && d) {
                 VNEDU.state.moduleId = '3';
                 VNEDU.state.activePresentationMeta = {
+                    type: 'presentation',
                     itemId: String(d.lessonPresentation?.id || VNEDU.state.itemId || ''),
                     fileExt: String(d.lessonPresentation?.file_extension || ''),
                     totalPage: Number(d.lessonPresentation?.total_page || d.totalPage || 10)
                 };
                 VNEDU.state.lastEngine = 'vnEdu Slide/PDF (Module 3)';
+                VNEDU.events.emit('mediaUnitLoaded', VNEDU.state.activePresentationMeta);
             }
 
             // 8. Free Document (module_id = 7)
             if (u.includes('lessonFree/study') && d) {
                 VNEDU.state.moduleId = '7';
-                VNEDU.state.activeFreeMeta = { itemId: String(d.lessonFree?.id || VNEDU.state.itemId || '') };
+                VNEDU.state.activeFreeMeta = { type: 'free_doc', itemId: String(d.lessonFree?.id || VNEDU.state.itemId || '') };
                 VNEDU.state.lastEngine = 'vnEdu Tài liệu (Module 7)';
+                VNEDU.events.emit('mediaUnitLoaded', VNEDU.state.activeFreeMeta);
             }
 
             // 9. SCORM Lesson (module_id = 5)
             if (u.includes('lessonScorm/study') && d) {
                 VNEDU.state.moduleId = '5';
+                if (d.courseId) VNEDU.state.courseId = String(d.courseId);
+                if (d.courseModuleId) VNEDU.state.courseModuleId = String(d.courseModuleId);
+                if (d.studentId) VNEDU.state.userId = String(d.studentId);
                 VNEDU.state.activeScormMeta = {
+                    type: 'scorm',
                     scormIdActive: String(d.scormIdActive || d.lessonScorm?.id || ''),
-                    scormVersion: String(d.scormVersion || '2004')
+                    scormVersion: String(d.scormVersion || '2004 4th Edition'),
+                    isPractice: /luyện tập|kiểm tra|bài tập|quiz|test/i.test(VNEDU.state.activeUnitTitle || '')
                 };
                 VNEDU.state.lastEngine = 'vnEdu SCORM (Module 5)';
+                VNEDU.events.emit('mediaUnitLoaded', VNEDU.state.activeScormMeta);
             }
 
             // 10. COC Exam / Quiz Questions (startBaiThi, /api/sessions/start, getQuestionById)
@@ -770,10 +786,30 @@
         } catch (e) {}
     }
 
-    function captureRequestBodyContext(url, bodyStr) {
-        if (!bodyStr || typeof bodyStr !== 'string' || !bodyStr.trim().startsWith('{')) return;
+    function captureRequestBodyContext(url, body) {
+        if (!body) return;
+        const u = String(url || '');
         try {
-            const j = origJsonParse(bodyStr);
+            if (typeof FormData !== 'undefined' && body instanceof FormData) {
+                const get = (...keys) => {
+                    for (const k of keys) {
+                        const v = body.get(k);
+                        if (v !== null && v !== undefined && String(v).trim() !== '') return String(v).trim();
+                    }
+                    return '';
+                };
+                const cid = get('cid', 'course_id', 'courseId', 'data[course_id]');
+                const cmId = get('cMId', 'course_module_id', 'courseModuleId', 'nhiemVuId', 'data[course_module_id]');
+                const uid = get('student_id', 'data[student_id]');
+                const item = /\/study\b/i.test(u) ? get('id') : get('data[lesson_video_id]', 'data[lesson_video_embed_id]', 'data[lesson_audio_id]', 'data[lesson_presentation_id]', 'data[lesson_free_id]');
+                if (cid) VNEDU.state.courseId = cid;
+                if (cmId) VNEDU.state.courseModuleId = cmId;
+                if (item) VNEDU.state.itemId = item;
+                if (uid) VNEDU.state.userId = uid;
+                return;
+            }
+            if (typeof body !== 'string' || !body.trim().startsWith('{')) return;
+            const j = origJsonParse(body);
             const payload = j?.data || j;
             if (payload?.cid || payload?.course_id || payload?.courseId) {
                 VNEDU.state.courseId = String(payload.cid || payload.course_id || payload.courseId);
@@ -781,7 +817,7 @@
             if (payload?.cMId || payload?.course_module_id || payload?.courseModuleId || payload?.nhiemVuId) {
                 VNEDU.state.courseModuleId = String(payload.cMId || payload.course_module_id || payload.courseModuleId || payload.nhiemVuId);
             }
-            if (payload?.id && /\/study\b/i.test(String(url || ''))) {
+            if (payload?.id && /\/study\b/i.test(u)) {
                 VNEDU.state.itemId = String(payload.id);
             }
             if (payload?.student_id) VNEDU.state.userId = String(payload.student_id);
@@ -801,9 +837,11 @@
                         const init = args[1] || {};
                         if (init?.headers) {
                             const auth = init.headers.Authorization || init.headers.authorization || (typeof init.headers.get === 'function' ? init.headers.get('Authorization') : '');
-                            if (auth && /^Bearer\s+/i.test(auth)) VNEDU.state.jwtToken = auth.replace(/^Bearer\s+/i, '').trim();
+                            if (auth && String(auth).trim().length > 16) {
+                                VNEDU.state.jwtToken = String(auth).replace(/^Bearer\s+/i, '').trim();
+                            }
                         }
-                        if (typeof init?.body === 'string') captureRequestBodyContext(url, init.body);
+                        if (init?.body) captureRequestBodyContext(url, init.body);
                     } catch (e) {}
                     const res = await origFetch(...args);
                     try {
@@ -832,7 +870,7 @@
             };
             XMLHttpRequest.prototype.setRequestHeader = function (k, v) {
                 try {
-                    if (String(k || '').toLowerCase() === 'authorization' && /^Bearer\s+/i.test(String(v || ''))) {
+                    if (String(k || '').toLowerCase() === 'authorization' && String(v || '').trim().length > 16) {
                         VNEDU.state.jwtToken = String(v).replace(/^Bearer\s+/i, '').trim();
                     }
                 } catch (e) {}
@@ -840,7 +878,7 @@
             };
             XMLHttpRequest.prototype.send = function (body) {
                 try {
-                    if (typeof body === 'string') captureRequestBodyContext(this._vneduUrl, body);
+                    if (body) captureRequestBodyContext(this._vneduUrl, body);
                     this.addEventListener('load', function () {
                         try {
                             const u = this._vneduUrl || '';

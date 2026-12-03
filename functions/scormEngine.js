@@ -620,39 +620,74 @@
 
     function completeScorm100(scoreRaw = 100) {
         let ok = false;
+        const scoreNum = Math.min(100, Math.max(0, Number(scoreRaw ?? 100)));
+        // Stop/fast-forward any embedded <video>/<audio> playing inside Storyline slide
+        try {
+            document.querySelectorAll('video, audio').forEach(m => {
+                try {
+                    if (Number.isFinite(m.duration) && m.duration > 0) m.currentTime = Math.max(0, m.duration - 0.1);
+                    m.pause?.();
+                } catch (e) {}
+            });
+        } catch (e) {}
+
         const api = findScorm2004Api(win);
         if (api) {
             try {
                 if (typeof api.SetValue === 'function') {
                     api.SetValue('cmi.score.min', '0');
                     api.SetValue('cmi.score.max', '100');
-                    api.SetValue('cmi.score.raw', String(scoreRaw));
-                    api.SetValue('cmi.score.scaled', String(scoreRaw / 100));
+                    api.SetValue('cmi.score.raw', String(scoreNum));
+                    api.SetValue('cmi.score.scaled', String(scoreNum / 100));
                     api.SetValue('cmi.progress_measure', '1');
                     api.SetValue('cmi.completion_status', 'completed');
                     api.SetValue('cmi.success_status', 'passed');
+                    api.SetValue('cmi.exit', 'normal');
                     if (typeof api.Commit === 'function') api.Commit('');
                     ok = true;
                 } else if (typeof api.LMSSetValue === 'function') {
                     api.LMSSetValue('cmi.core.score.min', '0');
                     api.LMSSetValue('cmi.core.score.max', '100');
-                    api.LMSSetValue('cmi.core.score.raw', String(scoreRaw));
+                    api.LMSSetValue('cmi.core.score.raw', String(scoreNum));
                     api.LMSSetValue('cmi.core.lesson_status', 'completed');
                     if (typeof api.LMSCommit === 'function') api.LMSCommit('');
                     ok = true;
                 }
             } catch (e) {}
         }
-        // Also fire vnEdu ThamGiaNhiemVuModule5_V2 direct parent postMessage handler!
+        // Fire BOTH SendResult (full SCORM 2004 progress_measure=1 + lesson_status=completed) AND autoSaveInteractive on ThamGiaNhiemVuModule5_V2!
         try {
-            win.top.postMessage({ action: 'autoSaveInteractive', scoreRaw: Number(scoreRaw) }, '*');
+            win.top.postMessage({
+                message: 'SendResult',
+                type: 'scorm',
+                data: {
+                    suspendData: '',
+                    isComplete: true,
+                    completeRatio: 100,
+                    timeLearned: 900,
+                    point: scoreNum,
+                    dataUserInterActive: {
+                        lesson_status: 'completed',
+                        exit: 'normal',
+                        progress_measure: '1',
+                        score_max: '100',
+                        score_min: '0',
+                        score_raw: String(scoreNum),
+                        scaled: String(scoreNum / 100),
+                        pattern: 'PT0H15M0S',
+                        success_status: 'passed',
+                        suspend_data: '',
+                        slide_states: ''
+                    }
+                }
+            }, '*');
+            win.top.postMessage({ action: 'autoSaveInteractive', scoreRaw: scoreNum }, '*');
             ok = true;
         } catch (e) {}
         if (typeof win.SendResult === 'function') {
             try { win.SendResult(); ok = true; } catch (e) {}
         }
-        VNEDU.appendLog(`[SCORM 100%] Đã gửi trạng thái hoàn thành 100% (score=${scoreRaw}) lên hệ thống vnEdu.`);
-        VNEDU.toast('✅ Đã hoàn thành bài giảng SCORM 100%!', 2200);
+        VNEDU.appendLog(`[SCORM 100%] Đã gửi SendResult + autoSaveInteractive (score=${scoreNum}, completed).`);
         return ok;
     }
 

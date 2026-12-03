@@ -319,7 +319,13 @@
         // Action buttons
         document.getElementById('yv-btn-solve-one').onclick = () => VNEDU.exam?.solveVisibleQuestions?.(false);
         document.getElementById('yv-btn-solve-all').onclick = () => VNEDU.exam?.solveVisibleQuestions?.(true);
-        document.getElementById('yv-btn-skip-media').onclick = () => VNEDU.media?.skipCurrentMediaUnit?.();
+        document.getElementById('yv-btn-skip-media').onclick = async () => {
+            const ok = await VNEDU.media?.skipCurrentMediaUnit?.();
+            if (ok && VNEDU.features.autoNextLesson) {
+                await VNEDU.delay(1100);
+                VNEDU.media?.clickNextIncompleteCourseUnit?.();
+            }
+        };
         document.getElementById('yv-btn-speed-16').onclick = () => VNEDU.media?.setVideoPlaybackSpeed?.(16);
         document.getElementById('yv-btn-next-unit').onclick = () => VNEDU.media?.clickNextIncompleteCourseUnit?.();
 
@@ -342,7 +348,9 @@
         bindToggle('yv-tg-verify', 'doubleCheck');
         bindToggle('yv-tg-autonext', 'autoNextQuestion');
         bindToggle('yv-tg-autosubmit', 'autoSubmit');
-        bindToggle('yv-tg-autoskip', 'autoSkipVideo');
+        bindToggle('yv-tg-autoskip', 'autoSkipVideo', () => {
+            VNEDU.media?.skipCurrentMediaUnit?.();
+        });
         bindToggle('yv-tg-nextlesson', 'autoNextLesson');
         bindToggle('yv-tg-antifocus', 'antiFocusGuard');
         bindToggle('yv-tg-hud', 'showHud');
