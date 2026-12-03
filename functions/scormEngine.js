@@ -13,8 +13,9 @@
     let scoreSlidesScanned = false;
     let isAutoRunningScorm = false;
 
-    /* 1. Hook window.globalProvideData at document-start to capture every Storyline JSON as it loads */
+    /* 1. Hook window.globalProvideData at document-start (closure-safe, zero recursion on re-wrap!) */
     function captureStorylineData(key, val) {
+        if (key === 'paths') return;
         try {
             const parsed = typeof val === 'string' ? JSON.parse(val) : val;
             if (!parsed || typeof parsed !== 'object') return;
@@ -59,20 +60,30 @@
 
     function installGlobalProvideDataHook() {
         if (win.__VNEDU_STORYLINE_HOOKED__) return;
+        if (VNEDU.isLiveOrigin && !VNEDU.isScormHost && !/scorm|story|index_lms/i.test(location.href || '')) return;
         win.__VNEDU_STORYLINE_HOOKED__ = true;
-        let currentFn = typeof win.globalProvideData === 'function' ? win.globalProvideData : null;
+
+        function wrapProvide(fn) {
+            if (typeof fn !== 'function') return fn;
+            if (fn.__yanzGpdWrapped) return fn;
+            const wrapped = function (k, v) {
+                try { if (k !== 'paths') captureStorylineData(k, v); } catch (e) {}
+                return fn.apply(this, arguments);
+            };
+            wrapped.__yanzGpdWrapped = true;
+            return wrapped;
+        }
+
+        let currentWrapped = typeof win.globalProvideData === 'function' ? wrapProvide(win.globalProvideData) : undefined;
         try {
             Object.defineProperty(win, 'globalProvideData', {
                 configurable: true,
                 enumerable: true,
                 get() {
-                    return function (k, v) {
-                        captureStorylineData(k, v);
-                        if (typeof currentFn === 'function') return currentFn.apply(this, arguments);
-                    };
+                    return currentWrapped;
                 },
                 set(fn) {
-                    currentFn = fn;
+                    currentWrapped = wrapProvide(fn);
                 }
             });
         } catch (e) {}

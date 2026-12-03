@@ -4,37 +4,33 @@
     const VNEDU = global.VNEDU || win.VNEDU;
     if (!VNEDU) return;
 
-    /* ================= 1. ANTI-PAUSE & ANTI-FOCUS-LOSS GUARD (COURSE LESSONS / VIDEO) ================= */
+    /* ================= 1. NON-INVASIVE ANTI-PAUSE GUARD (CAPTURE-PHASE ONLY ON VIDEO/EXAM) ================= */
+    function isActiveVideoOrExamContext() {
+        try {
+            if (document.querySelector('video, .question-wrapper[id^="question-"]')) return true;
+            if (/lam-bai-thi|vao-hoc/i.test(location.pathname || '')) return true;
+        } catch (e) {}
+        return false;
+    }
+
     function installAntiPauseGuard() {
-        if (win.__VNEDU_ANTIPAUSE_HOOKED__) return;
+        if (win.__VNEDU_ANTIPAUSE_HOOKED__ || VNEDU.isScormHost) return;
         win.__VNEDU_ANTIPAUSE_HOOKED__ = true;
 
         try {
-            const origAddDoc = Document.prototype.addEventListener;
-            Document.prototype.addEventListener = function (type, listener, opts) {
-                if (VNEDU.features.antiFocusGuard && type === 'visibilitychange') {
-                    const wrapped = function (ev) {
-                        if (VNEDU.features.antiFocusGuard) return;
-                        return typeof listener === 'function' ? listener.call(this, ev) : listener?.handleEvent?.(ev);
-                    };
-                    return origAddDoc.call(this, type, wrapped, opts);
+            document.addEventListener('visibilitychange', (ev) => {
+                if (VNEDU.features.antiFocusGuard && document.hidden && isActiveVideoOrExamContext()) {
+                    ev.stopImmediatePropagation();
                 }
-                return origAddDoc.call(this, type, listener, opts);
-            };
+            }, true);
         } catch (e) {}
 
         try {
-            const origAddWin = Window.prototype.addEventListener;
-            Window.prototype.addEventListener = function (type, listener, opts) {
-                if (VNEDU.features.antiFocusGuard && type === 'blur') {
-                    const wrapped = function (ev) {
-                        if (VNEDU.features.antiFocusGuard) return;
-                        return typeof listener === 'function' ? listener.call(this, ev) : listener?.handleEvent?.(ev);
-                    };
-                    return origAddWin.call(this, type, wrapped, opts);
+            win.addEventListener('blur', (ev) => {
+                if (VNEDU.features.antiFocusGuard && isActiveVideoOrExamContext()) {
+                    ev.stopImmediatePropagation();
                 }
-                return origAddWin.call(this, type, listener, opts);
-            };
+            }, true);
         } catch (e) {}
     }
     installAntiPauseGuard();

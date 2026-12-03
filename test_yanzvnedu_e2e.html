@@ -317,7 +317,21 @@
                 }
                 log('20. Sidebar auto-next skips completed units -> clicks u3, and works cleanly in live isolated scope', ok20);
 
-                const allPassed = failCount === 0 && passCount >= 20;
+                // 21. Storyline globalProvideData chained re-wrap never triggers RangeError stack overflow
+                let gpdCalls21 = [];
+                window.globalProvideData = function (k, v) { gpdCalls21.push('A:' + k); };
+                const prevGpd21 = window.globalProvideData;
+                window.globalProvideData = function (k, v) { gpdCalls21.push('B:' + k); return prevGpd21(k, v); };
+                let noOverflow21 = false;
+                try {
+                    window.globalProvideData('slide', JSON.stringify({ id: 'sl_21', objects: [] }));
+                    noOverflow21 = gpdCalls21.join(',') === 'B:slide,A:slide' && window.VNEDU.scorm.getSlideDataCache().has('sl_21');
+                } catch (e21) {
+                    noOverflow21 = false;
+                }
+                log('21. Chained Storyline window.globalProvideData re-wrap executes cleanly with ZERO RangeError recursion', noOverflow21);
+
+                const allPassed = failCount === 0 && passCount >= 21;
                 document.title = allPassed ? 'YANZVNEDU_E2E_PASSED' : 'YANZVNEDU_E2E_FAILED';
                 log(`\nSUMMARY: ${passCount} PASSED, ${failCount} FAILS. STATUS: ${document.title}`, allPassed);
             } catch (err) {

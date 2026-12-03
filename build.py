@@ -83,7 +83,11 @@ print(f"[OK] Generated {dist_user.name}")
 BRIDGE_JS = """/* YANZVNEDU Extension Bridge (ISOLATED World) */
 (function () {
     'use strict';
-    document.documentElement.dataset.vneduBridge = '1';
+    const markReady = () => {
+        try { if (document.documentElement) document.documentElement.dataset.vneduBridge = '1'; } catch (e) {}
+    };
+    markReady();
+    if (!document.documentElement) document.addEventListener('DOMContentLoaded', markReady, { once: true });
 
     window.addEventListener('message', function (ev) {
         if (ev.source !== window || !ev.data) return;

@@ -792,19 +792,23 @@
         win.__YANZVNEDU_NET_HOOKED__ = true;
 
         try {
-            const origFetch = win.fetch;
-            if (typeof origFetch === 'function') {
+            const origFetch = typeof win.fetch === 'function' ? win.fetch.bind(win) : null;
+            if (origFetch) {
                 win.fetch = async function (...args) {
-                    const url = typeof args[0] === 'string' ? args[0] : (args[0]?.url || '');
-                    const init = args[1] || {};
-                    if (init?.headers) {
-                        const auth = init.headers.Authorization || init.headers.authorization || (typeof init.headers.get === 'function' ? init.headers.get('Authorization') : '');
-                        if (auth && /^Bearer\s+/i.test(auth)) VNEDU.state.jwtToken = auth.replace(/^Bearer\s+/i, '').trim();
-                    }
-                    if (typeof init?.body === 'string') captureRequestBodyContext(url, init.body);
-                    const res = await origFetch.apply(this, args);
+                    let url = '';
                     try {
-                        if (/\/(service|module|api)\//i.test(url)) {
+                        url = typeof args[0] === 'string' ? args[0] : (args[0]?.url || '');
+                        const init = args[1] || {};
+                        if (init?.headers) {
+                            const auth = init.headers.Authorization || init.headers.authorization || (typeof init.headers.get === 'function' ? init.headers.get('Authorization') : '');
+                            if (auth && /^Bearer\s+/i.test(auth)) VNEDU.state.jwtToken = auth.replace(/^Bearer\s+/i, '').trim();
+                        }
+                        if (typeof init?.body === 'string') captureRequestBodyContext(url, init.body);
+                    } catch (e) {}
+                    const res = await origFetch(...args);
+                    try {
+                        const ct = res?.headers?.get?.('content-type') || '';
+                        if (res && res.ok && !res.bodyUsed && /\/(service|module|api)\//i.test(url) && /json|text/i.test(ct)) {
                             const clone = res.clone();
                             clone.text().then(t => {
                                 if (t && (t.trim().startsWith('{') || t.trim().startsWith('['))) {
@@ -822,30 +826,36 @@
             const origOpen = XMLHttpRequest.prototype.open;
             const origSetHdr = XMLHttpRequest.prototype.setRequestHeader;
             const origSend = XMLHttpRequest.prototype.send;
-            XMLHttpRequest.prototype.open = function (m, url, ...rest) {
-                this._vneduUrl = String(url || '');
-                return origOpen.apply(this, [m, url, ...rest]);
+            XMLHttpRequest.prototype.open = function (m, url) {
+                try { this._vneduUrl = String(url || ''); } catch (e) {}
+                return origOpen.apply(this, arguments);
             };
             XMLHttpRequest.prototype.setRequestHeader = function (k, v) {
-                if (String(k || '').toLowerCase() === 'authorization' && /^Bearer\s+/i.test(String(v || ''))) {
-                    VNEDU.state.jwtToken = String(v).replace(/^Bearer\s+/i, '').trim();
-                }
+                try {
+                    if (String(k || '').toLowerCase() === 'authorization' && /^Bearer\s+/i.test(String(v || ''))) {
+                        VNEDU.state.jwtToken = String(v).replace(/^Bearer\s+/i, '').trim();
+                    }
+                } catch (e) {}
                 return origSetHdr.apply(this, arguments);
             };
             XMLHttpRequest.prototype.send = function (body) {
-                if (typeof body === 'string') captureRequestBodyContext(this._vneduUrl, body);
-                this.addEventListener('load', function () {
-                    try {
-                        const u = this._vneduUrl || '';
-                        if (!/\/(service|module|api)\//i.test(u)) return;
-                        if ((!this.responseType || this.responseType === 'text') && this.responseText) {
-                            const t = this.responseText.trim();
-                            if (t.startsWith('{') || t.startsWith('[')) ingestVneduPacket(u, origJsonParse(t));
-                        } else if (this.responseType === 'json' && this.response) {
-                            ingestVneduPacket(u, this.response);
-                        }
-                    } catch (e) {}
-                });
+                try {
+                    if (typeof body === 'string') captureRequestBodyContext(this._vneduUrl, body);
+                    this.addEventListener('load', function () {
+                        try {
+                            const u = this._vneduUrl || '';
+                            if (this.status < 200 || this.status >= 300 || !/\/(service|module|api)\//i.test(u)) return;
+                            const ct = this.getResponseHeader?.('content-type') || '';
+                            if (ct && !/json|text/i.test(ct)) return;
+                            if ((!this.responseType || this.responseType === 'text') && this.responseText) {
+                                const t = this.responseText.trim();
+                                if (t.startsWith('{') || t.startsWith('[')) ingestVneduPacket(u, origJsonParse(t));
+                            } else if (this.responseType === 'json' && this.response) {
+                                ingestVneduPacket(u, this.response);
+                            }
+                        } catch (e) {}
+                    });
+                } catch (e) {}
                 return origSend.apply(this, arguments);
             };
         } catch (e) {}

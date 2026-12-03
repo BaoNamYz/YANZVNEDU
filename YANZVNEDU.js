@@ -1,4 +1,4 @@
-/* YANZVNEDU v1.0.0 - VNPT vnEdu LMS Auto-Solver & Video Skip */
+/* YANZVNEDU v1.0.1 - VNPT vnEdu LMS Auto-Solver & Video Skip */
 (function() {
     const _w = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
     const _sym = Symbol.for('yanz.vnedu.core');
@@ -353,7 +353,7 @@
     const savedCfg = loadSavedConfig() || {};
 
     const vneduState = {
-        version: '1.0.0',
+        version: '1.0.1',
         isLiveOrigin,
         isTopFrame,
         isScormHost,
@@ -1495,19 +1495,23 @@
         win.__YANZVNEDU_NET_HOOKED__ = true;
 
         try {
-            const origFetch = win.fetch;
-            if (typeof origFetch === 'function') {
+            const origFetch = typeof win.fetch === 'function' ? win.fetch.bind(win) : null;
+            if (origFetch) {
                 win.fetch = async function (...args) {
-                    const url = typeof args[0] === 'string' ? args[0] : (args[0]?.url || '');
-                    const init = args[1] || {};
-                    if (init?.headers) {
-                        const auth = init.headers.Authorization || init.headers.authorization || (typeof init.headers.get === 'function' ? init.headers.get('Authorization') : '');
-                        if (auth && /^Bearer\s+/i.test(auth)) VNEDU.state.jwtToken = auth.replace(/^Bearer\s+/i, '').trim();
-                    }
-                    if (typeof init?.body === 'string') captureRequestBodyContext(url, init.body);
-                    const res = await origFetch.apply(this, args);
+                    let url = '';
                     try {
-                        if (/\/(service|module|api)\//i.test(url)) {
+                        url = typeof args[0] === 'string' ? args[0] : (args[0]?.url || '');
+                        const init = args[1] || {};
+                        if (init?.headers) {
+                            const auth = init.headers.Authorization || init.headers.authorization || (typeof init.headers.get === 'function' ? init.headers.get('Authorization') : '');
+                            if (auth && /^Bearer\s+/i.test(auth)) VNEDU.state.jwtToken = auth.replace(/^Bearer\s+/i, '').trim();
+                        }
+                        if (typeof init?.body === 'string') captureRequestBodyContext(url, init.body);
+                    } catch (e) {}
+                    const res = await origFetch(...args);
+                    try {
+                        const ct = res?.headers?.get?.('content-type') || '';
+                        if (res && res.ok && !res.bodyUsed && /\/(service|module|api)\//i.test(url) && /json|text/i.test(ct)) {
                             const clone = res.clone();
                             clone.text().then(t => {
                                 if (t && (t.trim().startsWith('{') || t.trim().startsWith('['))) {
@@ -1525,30 +1529,36 @@
             const origOpen = XMLHttpRequest.prototype.open;
             const origSetHdr = XMLHttpRequest.prototype.setRequestHeader;
             const origSend = XMLHttpRequest.prototype.send;
-            XMLHttpRequest.prototype.open = function (m, url, ...rest) {
-                this._vneduUrl = String(url || '');
-                return origOpen.apply(this, [m, url, ...rest]);
+            XMLHttpRequest.prototype.open = function (m, url) {
+                try { this._vneduUrl = String(url || ''); } catch (e) {}
+                return origOpen.apply(this, arguments);
             };
             XMLHttpRequest.prototype.setRequestHeader = function (k, v) {
-                if (String(k || '').toLowerCase() === 'authorization' && /^Bearer\s+/i.test(String(v || ''))) {
-                    VNEDU.state.jwtToken = String(v).replace(/^Bearer\s+/i, '').trim();
-                }
+                try {
+                    if (String(k || '').toLowerCase() === 'authorization' && /^Bearer\s+/i.test(String(v || ''))) {
+                        VNEDU.state.jwtToken = String(v).replace(/^Bearer\s+/i, '').trim();
+                    }
+                } catch (e) {}
                 return origSetHdr.apply(this, arguments);
             };
             XMLHttpRequest.prototype.send = function (body) {
-                if (typeof body === 'string') captureRequestBodyContext(this._vneduUrl, body);
-                this.addEventListener('load', function () {
-                    try {
-                        const u = this._vneduUrl || '';
-                        if (!/\/(service|module|api)\//i.test(u)) return;
-                        if ((!this.responseType || this.responseType === 'text') && this.responseText) {
-                            const t = this.responseText.trim();
-                            if (t.startsWith('{') || t.startsWith('[')) ingestVneduPacket(u, origJsonParse(t));
-                        } else if (this.responseType === 'json' && this.response) {
-                            ingestVneduPacket(u, this.response);
-                        }
-                    } catch (e) {}
-                });
+                try {
+                    if (typeof body === 'string') captureRequestBodyContext(this._vneduUrl, body);
+                    this.addEventListener('load', function () {
+                        try {
+                            const u = this._vneduUrl || '';
+                            if (this.status < 200 || this.status >= 300 || !/\/(service|module|api)\//i.test(u)) return;
+                            const ct = this.getResponseHeader?.('content-type') || '';
+                            if (ct && !/json|text/i.test(ct)) return;
+                            if ((!this.responseType || this.responseType === 'text') && this.responseText) {
+                                const t = this.responseText.trim();
+                                if (t.startsWith('{') || t.startsWith('[')) ingestVneduPacket(u, origJsonParse(t));
+                            } else if (this.responseType === 'json' && this.response) {
+                                ingestVneduPacket(u, this.response);
+                            }
+                        } catch (e) {}
+                    });
+                } catch (e) {}
                 return origSend.apply(this, arguments);
             };
         } catch (e) {}
@@ -1588,8 +1598,9 @@
     let scoreSlidesScanned = false;
     let isAutoRunningScorm = false;
 
-    /* 1. Hook window.globalProvideData at document-start to capture every Storyline JSON as it loads */
+    /* 1. Hook window.globalProvideData at document-start (closure-safe, zero recursion on re-wrap!) */
     function captureStorylineData(key, val) {
+        if (key === 'paths') return;
         try {
             const parsed = typeof val === 'string' ? JSON.parse(val) : val;
             if (!parsed || typeof parsed !== 'object') return;
@@ -1634,20 +1645,30 @@
 
     function installGlobalProvideDataHook() {
         if (win.__VNEDU_STORYLINE_HOOKED__) return;
+        if (VNEDU.isLiveOrigin && !VNEDU.isScormHost && !/scorm|story|index_lms/i.test(location.href || '')) return;
         win.__VNEDU_STORYLINE_HOOKED__ = true;
-        let currentFn = typeof win.globalProvideData === 'function' ? win.globalProvideData : null;
+
+        function wrapProvide(fn) {
+            if (typeof fn !== 'function') return fn;
+            if (fn.__yanzGpdWrapped) return fn;
+            const wrapped = function (k, v) {
+                try { if (k !== 'paths') captureStorylineData(k, v); } catch (e) {}
+                return fn.apply(this, arguments);
+            };
+            wrapped.__yanzGpdWrapped = true;
+            return wrapped;
+        }
+
+        let currentWrapped = typeof win.globalProvideData === 'function' ? wrapProvide(win.globalProvideData) : undefined;
         try {
             Object.defineProperty(win, 'globalProvideData', {
                 configurable: true,
                 enumerable: true,
                 get() {
-                    return function (k, v) {
-                        captureStorylineData(k, v);
-                        if (typeof currentFn === 'function') return currentFn.apply(this, arguments);
-                    };
+                    return currentWrapped;
                 },
                 set(fn) {
-                    currentFn = fn;
+                    currentWrapped = wrapProvide(fn);
                 }
             });
         } catch (e) {}
@@ -2139,37 +2160,33 @@
     const VNEDU = global.VNEDU || win.VNEDU;
     if (!VNEDU) return;
 
-    /* ================= 1. ANTI-PAUSE & ANTI-FOCUS-LOSS GUARD (COURSE LESSONS / VIDEO) ================= */
+    /* ================= 1. NON-INVASIVE ANTI-PAUSE GUARD (CAPTURE-PHASE ONLY ON VIDEO/EXAM) ================= */
+    function isActiveVideoOrExamContext() {
+        try {
+            if (document.querySelector('video, .question-wrapper[id^="question-"]')) return true;
+            if (/lam-bai-thi|vao-hoc/i.test(location.pathname || '')) return true;
+        } catch (e) {}
+        return false;
+    }
+
     function installAntiPauseGuard() {
-        if (win.__VNEDU_ANTIPAUSE_HOOKED__) return;
+        if (win.__VNEDU_ANTIPAUSE_HOOKED__ || VNEDU.isScormHost) return;
         win.__VNEDU_ANTIPAUSE_HOOKED__ = true;
 
         try {
-            const origAddDoc = Document.prototype.addEventListener;
-            Document.prototype.addEventListener = function (type, listener, opts) {
-                if (VNEDU.features.antiFocusGuard && type === 'visibilitychange') {
-                    const wrapped = function (ev) {
-                        if (VNEDU.features.antiFocusGuard) return;
-                        return typeof listener === 'function' ? listener.call(this, ev) : listener?.handleEvent?.(ev);
-                    };
-                    return origAddDoc.call(this, type, wrapped, opts);
+            document.addEventListener('visibilitychange', (ev) => {
+                if (VNEDU.features.antiFocusGuard && document.hidden && isActiveVideoOrExamContext()) {
+                    ev.stopImmediatePropagation();
                 }
-                return origAddDoc.call(this, type, listener, opts);
-            };
+            }, true);
         } catch (e) {}
 
         try {
-            const origAddWin = Window.prototype.addEventListener;
-            Window.prototype.addEventListener = function (type, listener, opts) {
-                if (VNEDU.features.antiFocusGuard && type === 'blur') {
-                    const wrapped = function (ev) {
-                        if (VNEDU.features.antiFocusGuard) return;
-                        return typeof listener === 'function' ? listener.call(this, ev) : listener?.handleEvent?.(ev);
-                    };
-                    return origAddWin.call(this, type, wrapped, opts);
+            win.addEventListener('blur', (ev) => {
+                if (VNEDU.features.antiFocusGuard && isActiveVideoOrExamContext()) {
+                    ev.stopImmediatePropagation();
                 }
-                return origAddWin.call(this, type, listener, opts);
-            };
+            }, true);
         } catch (e) {}
     }
     installAntiPauseGuard();
