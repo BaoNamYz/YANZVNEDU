@@ -1,0 +1,31 @@
+=========================================================
+CODE JAVASCRIPT DAN TREN DIEN THOAI - YANZVNEDU v1.0.4
+(Dung cho Chrome / Safari / Coc Coc / Kiwi / Via Mobile & F12 PC)
+=========================================================
+
+[CODE 1 DONG - COPY DONG NAY DE DAN] (jsDelivr CDN - nhanh nhat):
+javascript:fetch('https://cdn.jsdelivr.net/gh/BaoNamYz/YANZVNEDU@main/yanzvnedu.min.js?t='+Date.now()).then(r=>r.text()).then(eval)
+
+[CODE DU PHONG - CAP NHAT TUC THI] (GitHub Raw):
+javascript:fetch('https://raw.githubusercontent.com/BaoNamYz/YANZVNEDU/main/yanzvnedu.min.js?t='+Date.now()).then(r=>r.text()).then(eval)
+
+---------------------------------------------------------
+CACH DUNG TREN DIEN THOAI (ANDROID / IPHONE):
+
+* Cach A — Luu Bookmark (KHUYEN DUNG, bam 1 phat la chay):
+  1. Mo trinh duyet (Chrome / Safari / Coc Coc) -> tao dau trang (Bookmark) bat ky.
+  2. Bam Sua (Edit) dau trang do:
+     - Ten: YANZVNEDU
+     - URL / Dia chi: Dan 1 dong code `javascript:fetch(...)` o tren -> bam Luu.
+  3. Dang nhap vao https://thptduongdong.lms.vnedu.vn/ va mo bai hoc / de thi.
+  4. Cham vao thanh dia chi web, go chu: YANZVNEDU -> bam vao dau trang hien ra ben duoi.
+  5. Nut "YANZVNEDU v1.0.4" se hien goc phai tren! (Keo tha bang ngon tay duoc).
+
+* Cach B — Dan truc tiep vao thanh dia chi:
+  1. Mo trang bai hoc vnEdu -> cham thanh dia chi web -> dan dong code o tren.
+  2. Luu y: Chrome/Safari thuong tu xoa chu "javascript:" o dau khi dan -> go bo sung lai chu `javascript:` o dau dong roi bam Di / Enter.
+
+* Cach C — Chay full SCORM ben trong iframe tren dien thoai Android:
+  - Dung trinh duyet Kiwi Browser / Mises Browser / Lemur Browser -> cai thu muc `YANZVNEDU_Extension` hoac Tampermonkey + `YANZVNEDU.user.js` -> giai SCORM Tier 0 tung cau y nhu tren PC.
+  - Neu dung Bookmarklet (Cach A/B): De thi COC + Video/Slide/PDF + bo qua SCORM 100% hoat dong ngay tren trang chinh!
+=========================================================

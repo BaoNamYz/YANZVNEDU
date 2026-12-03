@@ -318,8 +318,15 @@
             document.querySelector(`input[data-represents$=".${modelId}"], button[data-represents$=".${modelId}"]`);
         if (acc) {
             try {
+                if ((acc.type === 'radio' || acc.type === 'checkbox') && acc.checked) {
+                    return true; // already selected; never uncheck by double-clicking!
+                }
                 acc.focus?.();
                 acc.click();
+                if ((acc.type === 'radio' || acc.type === 'checkbox') && !acc.checked) {
+                    acc.checked = true;
+                    acc.dispatchEvent(new Event('change', { bubbles: true }));
+                }
                 return true;
             } catch (e) {}
         }
@@ -370,35 +377,67 @@
     function setStorylineInput(modelId, varName, value) {
         const valStr = String(value ?? '').trim();
         let filled = false;
-        try {
-            // 1. Set Storyline internal variable via GetPlayer().SetVar()
-            if (typeof win.GetPlayer === 'function' && varName) {
-                const p = win.GetPlayer();
-                if (p && typeof p.SetVar === 'function') {
-                    p.SetVar(varName, valStr);
-                    filled = true;
-                }
-            }
-        } catch (e) {}
 
-        // 2. Populate visible DOM input (#acc-<modelId> or .acc-textinput)
-        const inp =
-            document.getElementById(`acc-${modelId}`) ||
-            document.querySelector(`[data-model-id="${modelId}"] input, [data-model-id="${modelId}"] textarea`) ||
-            document.querySelector('input.acc-textinput, input.acc-shadow-el[type="text"]');
-        if (inp) {
+        const collectInputs = () => {
+            const set = new Set();
+            const byId = document.getElementById(`acc-${modelId}`);
+            if (byId) set.add(byId);
+            document.querySelectorAll(`input[data-represents$=".${modelId}"], textarea[data-represents$=".${modelId}"], [data-model-id="${modelId}"] input, [data-model-id="${modelId}"] textarea`).forEach(el => set.add(el));
+            if (set.size === 0) {
+                const fb = document.querySelector('input.acc-textinput, input.acc-shadow-el[type="text"], .slide-object-textinput input');
+                if (fb) set.add(fb);
+            }
+            return Array.from(set);
+        };
+
+        const applyDomVal = (inp, triggerBlur = true) => {
+            if (!inp) return false;
             try {
-                inp.focus();
+                inp.focus?.();
                 const proto = inp.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
                 const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
                 if (setter) setter.call(inp, valStr);
                 else inp.value = valStr;
-                inp.dispatchEvent(new Event('input', { bubbles: true }));
+                try {
+                    inp.dispatchEvent(new InputEvent('input', { bubbles: true, data: valStr, inputType: 'insertText' }));
+                } catch (e) {
+                    inp.dispatchEvent(new Event('input', { bubbles: true }));
+                }
                 inp.dispatchEvent(new Event('change', { bubbles: true }));
-                inp.dispatchEvent(new Event('blur', { bubbles: true }));
-                filled = true;
+                inp.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'Enter' }));
+                if (triggerBlur) inp.dispatchEvent(new Event('blur', { bubbles: true }));
+                return true;
+            } catch (e) { return false; }
+        };
+
+        const applyPlayerVar = () => {
+            try {
+                if (typeof win.GetPlayer === 'function' && varName) {
+                    const p = win.GetPlayer();
+                    if (p && typeof p.SetVar === 'function') {
+                        p.SetVar(varName, valStr);
+                        return true;
+                    }
+                }
             } catch (e) {}
+            return false;
+        };
+
+        // 1. Populate all matching Storyline DOM inputs (#acc-<modelId> + visible stage input)
+        const inputs = collectInputs();
+        for (const inp of inputs) {
+            if (applyDomVal(inp, true)) filled = true;
         }
+
+        // 2. Set Storyline internal variable via GetPlayer().SetVar() AFTER blur so Script1 normalization never wipes it
+        if (applyPlayerVar()) filled = true;
+        VNEDU.timers.setTimeout(() => {
+            applyPlayerVar();
+            for (const inp of collectInputs()) {
+                if (inp.value !== valStr) applyDomVal(inp, false);
+            }
+        }, 120);
+
         return filled;
     }
 
@@ -416,7 +455,13 @@
         if (plan) {
             let acted = 0;
             const summary = [];
+            const shouldFill = VNEDU.features.autoFill !== false;
             for (const mid of plan.clickModelIds) {
+                if (!shouldFill) {
+                    acted++;
+                    summary.push(`Ans[${mid}]`);
+                    continue;
+                }
                 await waitForStorylineControl(mid, 1400);
                 if (clickStorylineModel(mid)) {
                     acted++;
@@ -425,9 +470,14 @@
                 }
             }
             for (const ti of plan.textInputs) {
-                await waitForStorylineControl(ti.modelId, 1400);
                 const ans = ti.answer ?? shortAnswerKeyMap.get(ti.varName);
                 if (ans !== null && ans !== undefined && ans !== '') {
+                    if (!shouldFill) {
+                        acted++;
+                        summary.push(`${ti.varName}="${ans}"`);
+                        continue;
+                    }
+                    await waitForStorylineControl(ti.modelId, 1400);
                     if (setStorylineInput(ti.modelId, ti.varName, ans)) {
                         acted++;
                         summary.push(`${ti.varName}="${ans}"`);
@@ -612,13 +662,13 @@
         let solvedSlides = 0;
         try {
             await ensureScoringSlidesLoaded();
-            const outlineItems = Array.from(document.querySelectorAll('li[role="treeitem"]'));
+            const outlineItems = getLeafOutlineItems();
             let submitItem = null;
 
             if (outlineItems.length > 0) {
                 for (const item of outlineItems) {
                     const txt = String(item.querySelector('.cs-listitem')?.innerText || item.innerText || item.textContent || '').split('\n')[0].trim();
-                    if (!txt || /^phần\s+[ivx]+/i.test(txt)) continue;
+                    if (!txt) continue;
                     if (/nộp bài|submit|kết quả/i.test(txt)) {
                         submitItem = item;
                         continue;
@@ -674,11 +724,15 @@
             if (sid && !autoSolvedSlides.has(sid)) {
                 isAutoSteppingSlide = true;
                 try {
-                    autoSolvedSlides.add(sid);
                     const res = await solveCurrentStorylineSlide();
-                    if (res.solved && VNEDU.features.autoNextQuestion !== false) {
-                        await VNEDU.delay(550);
-                        await advanceToNextStorylineSlide(true);
+                    if (res.solved) {
+                        autoSolvedSlides.add(sid);
+                        if (VNEDU.features.autoNextQuestion !== false) {
+                            await VNEDU.delay(550);
+                            await advanceToNextStorylineSlide(true);
+                        }
+                    } else if (res.reason === 'theory_or_submit_slide') {
+                        autoSolvedSlides.add(sid);
                     }
                 } finally {
                     isAutoSteppingSlide = false;
@@ -696,6 +750,8 @@
         } catch (e) {}
     }
 
+    let configSyncedFromParent = false;
+
     if (typeof win.addEventListener === 'function') {
         win.addEventListener('message', async (ev) => {
             const d = ev.data;
@@ -703,11 +759,14 @@
             if (d.type === 'VNEDU_SCORM_CMD') {
                 if (typeof d.autoNextQuestion === 'boolean') VNEDU.features.autoNextQuestion = d.autoNextQuestion;
                 if (typeof d.autoSubmit === 'boolean') VNEDU.features.autoSubmit = d.autoSubmit;
+                if (typeof d.autoFill === 'boolean') VNEDU.features.autoFill = d.autoFill;
                 const hasChildFrames = document.querySelectorAll('iframe').length > 0;
                 if (hasChildFrames) relayToChildFrames(d);
                 if (d.cmd === 'complete_100') {
+                    try { win.top.postMessage({ type: 'VNEDU_SCORM_ACK', cmd: d.cmd }, '*'); } catch (e) {}
                     completeScorm100(d.scoreRaw ?? 100);
                 } else if (getActiveStorylineSlideId() || document.querySelector('[role="treeitem"], #slide-window')) {
+                    try { win.top.postMessage({ type: 'VNEDU_SCORM_ACK', cmd: d.cmd }, '*'); } catch (e) {}
                     if (d.cmd === 'solve_current') {
                         const res = await solveCurrentStorylineSlide();
                         if (res.solved && VNEDU.features.autoNextQuestion !== false) {
@@ -719,11 +778,25 @@
                     }
                 }
             } else if (d.type === 'VNEDU_SYNC_CONFIG' && d.config) {
+                const wasAuto = !!VNEDU.features.autoSolve;
+                configSyncedFromParent = true;
                 if (d.config.features) Object.assign(VNEDU.features, d.config.features);
                 if (d.config.featureConfigs) Object.assign(VNEDU.featureConfigs, d.config.featureConfigs);
+                if (!wasAuto && VNEDU.features.autoSolve) autoSolvedSlides.clear();
                 relayToChildFrames(d);
             }
         });
+    }
+
+    // Request live config (autoSolve/autoFill/autoNextQuestion/apiKey) from top LMS frame on SCORM iframe load
+    if (!VNEDU.isTopFrame && (VNEDU.isScormHost || /story|index_lms|player-compress/i.test(location.href || ''))) {
+        const reqCfg = () => {
+            if (configSyncedFromParent) return;
+            try { win.top.postMessage({ type: 'VNEDU_REQUEST_CONFIG' }, '*'); } catch (e) {}
+        };
+        VNEDU.timers.setTimeout(reqCfg, 350);
+        VNEDU.timers.setTimeout(reqCfg, 1400);
+        VNEDU.timers.setTimeout(reqCfg, 3000);
     }
 
     VNEDU.scorm = {

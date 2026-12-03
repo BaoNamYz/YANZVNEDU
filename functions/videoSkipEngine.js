@@ -281,8 +281,34 @@
         return true;
     }
 
+    /* Late-injection hydration (e.g. Mobile Bookmarklet pasted AFTER opening a lesson!) */
+    async function hydrateUnitMetaIfMissing() {
+        const { courseId, courseModuleId } = resolveContextIds();
+        if (!courseModuleId || (VNEDU.state.moduleId && VNEDU.state.itemId)) return;
+        try {
+            const info = await VNEDU.net.callVneduApi('/service/study/getNhiemVuStudyInformation', { nhiemVuId: courseModuleId });
+            const d = info?.data?.data || info?.data;
+            if (d?.courseModule) {
+                VNEDU.state.courseId = String(d.courseModule.course_id || courseId || '');
+                VNEDU.state.courseModuleId = String(d.courseModule.id || courseModuleId);
+                VNEDU.state.moduleId = String(d.courseModule.module_id || '');
+                if (d.hocLieu?.id) VNEDU.state.itemId = String(d.hocLieu.id);
+            }
+            if (VNEDU.state.moduleId === '5' && VNEDU.state.itemId && !VNEDU.state.activeScormMeta?.scormIdActive) {
+                const sc = await VNEDU.net.callVneduApi('/module/lms/service/lessonScorm/study', {
+                    id: VNEDU.state.itemId, cid: VNEDU.state.courseId, cMId: VNEDU.state.courseModuleId, reset: 0
+                });
+                const sd = sc?.data?.data;
+                if (sd?.scormIdActive) {
+                    VNEDU.state.activeScormMeta = { scormIdActive: String(sd.scormIdActive), scormVersion: String(sd.scormVersion || '2004') };
+                }
+            }
+        } catch (e) {}
+    }
+
     /* Unified Smart Skip dispatcher */
     async function skipCurrentMediaUnit() {
+        await hydrateUnitMetaIfMissing();
         const mod = String(VNEDU.state.moduleId || '');
         if (mod === '6' || document.querySelector('video[id^="video-"]')) return await skipNativeVideoModule6();
         if (mod === '12') return await skipEmbedVideoModule12();
@@ -344,6 +370,7 @@
         skipPresentationModule3,
         skipFreeDocModule7,
         skipScormModule5,
+        hydrateUnitMetaIfMissing,
         skipCurrentMediaUnit,
         clickNextIncompleteCourseUnit,
         broadcastToIframes

@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         YANZVNEDU v1.0.3 - vnEdu LMS Auto-Solver & Video Skip
+// @name         YANZVNEDU v1.0.4 - vnEdu LMS Auto-Solver & Video Skip
 // @namespace    https://github.com/BaoNamYz/YANZVNEDU
-// @version      1.0.3
+// @version      1.0.4
 // @description  Hỗ trợ học tập & giải bài toàn diện trên *.lms.vnedu.vn (Toán THPT CTGDPT 2018, SCORM Articulate Storyline Tier 0 100%, COC Exam 9 dạng, Bỏ qua Video/Audio/Slide/PDF, Multi-AI Vision 2-Pass)
 // @author       BaoNamYz
 // @match        *://*.lms.vnedu.vn/*
@@ -23,11 +23,17 @@
 // @noframes     false
 // ==/UserScript==
 
-/* YANZVNEDU v1.0.3 - VNPT vnEdu LMS Auto-Solver & Video Skip */
+/* YANZVNEDU v1.0.4 - VNPT vnEdu LMS Auto-Solver & Video Skip */
 (function() {
     const _w = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
     const _sym = Symbol.for('yanz.vnedu.core');
-    if (_w[_sym]) return;
+    if (_w[_sym]) {
+        try {
+            const m = document.getElementById('yanzvnedu-menu');
+            if (m) m.classList.add('open');
+        } catch (e) {}
+        return;
+    }
     _w[_sym] = 1;
     const __yanz_vnedu_scope = (typeof location === 'undefined' || !/^https?:$/i.test(location.protocol || ''))
         ? (typeof window !== 'undefined' ? window : globalThis) : {};
@@ -378,7 +384,7 @@
     const savedCfg = loadSavedConfig() || {};
 
     const vneduState = {
-        version: '1.0.3',
+        version: '1.0.4',
         isLiveOrigin,
         isTopFrame,
         isScormHost,
@@ -1928,8 +1934,15 @@
             document.querySelector(`input[data-represents$=".${modelId}"], button[data-represents$=".${modelId}"]`);
         if (acc) {
             try {
+                if ((acc.type === 'radio' || acc.type === 'checkbox') && acc.checked) {
+                    return true; // already selected; never uncheck by double-clicking!
+                }
                 acc.focus?.();
                 acc.click();
+                if ((acc.type === 'radio' || acc.type === 'checkbox') && !acc.checked) {
+                    acc.checked = true;
+                    acc.dispatchEvent(new Event('change', { bubbles: true }));
+                }
                 return true;
             } catch (e) {}
         }
@@ -1980,35 +1993,67 @@
     function setStorylineInput(modelId, varName, value) {
         const valStr = String(value ?? '').trim();
         let filled = false;
-        try {
-            // 1. Set Storyline internal variable via GetPlayer().SetVar()
-            if (typeof win.GetPlayer === 'function' && varName) {
-                const p = win.GetPlayer();
-                if (p && typeof p.SetVar === 'function') {
-                    p.SetVar(varName, valStr);
-                    filled = true;
-                }
-            }
-        } catch (e) {}
 
-        // 2. Populate visible DOM input (#acc-<modelId> or .acc-textinput)
-        const inp =
-            document.getElementById(`acc-${modelId}`) ||
-            document.querySelector(`[data-model-id="${modelId}"] input, [data-model-id="${modelId}"] textarea`) ||
-            document.querySelector('input.acc-textinput, input.acc-shadow-el[type="text"]');
-        if (inp) {
+        const collectInputs = () => {
+            const set = new Set();
+            const byId = document.getElementById(`acc-${modelId}`);
+            if (byId) set.add(byId);
+            document.querySelectorAll(`input[data-represents$=".${modelId}"], textarea[data-represents$=".${modelId}"], [data-model-id="${modelId}"] input, [data-model-id="${modelId}"] textarea`).forEach(el => set.add(el));
+            if (set.size === 0) {
+                const fb = document.querySelector('input.acc-textinput, input.acc-shadow-el[type="text"], .slide-object-textinput input');
+                if (fb) set.add(fb);
+            }
+            return Array.from(set);
+        };
+
+        const applyDomVal = (inp, triggerBlur = true) => {
+            if (!inp) return false;
             try {
-                inp.focus();
+                inp.focus?.();
                 const proto = inp.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
                 const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
                 if (setter) setter.call(inp, valStr);
                 else inp.value = valStr;
-                inp.dispatchEvent(new Event('input', { bubbles: true }));
+                try {
+                    inp.dispatchEvent(new InputEvent('input', { bubbles: true, data: valStr, inputType: 'insertText' }));
+                } catch (e) {
+                    inp.dispatchEvent(new Event('input', { bubbles: true }));
+                }
                 inp.dispatchEvent(new Event('change', { bubbles: true }));
-                inp.dispatchEvent(new Event('blur', { bubbles: true }));
-                filled = true;
+                inp.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'Enter' }));
+                if (triggerBlur) inp.dispatchEvent(new Event('blur', { bubbles: true }));
+                return true;
+            } catch (e) { return false; }
+        };
+
+        const applyPlayerVar = () => {
+            try {
+                if (typeof win.GetPlayer === 'function' && varName) {
+                    const p = win.GetPlayer();
+                    if (p && typeof p.SetVar === 'function') {
+                        p.SetVar(varName, valStr);
+                        return true;
+                    }
+                }
             } catch (e) {}
+            return false;
+        };
+
+        // 1. Populate all matching Storyline DOM inputs (#acc-<modelId> + visible stage input)
+        const inputs = collectInputs();
+        for (const inp of inputs) {
+            if (applyDomVal(inp, true)) filled = true;
         }
+
+        // 2. Set Storyline internal variable via GetPlayer().SetVar() AFTER blur so Script1 normalization never wipes it
+        if (applyPlayerVar()) filled = true;
+        VNEDU.timers.setTimeout(() => {
+            applyPlayerVar();
+            for (const inp of collectInputs()) {
+                if (inp.value !== valStr) applyDomVal(inp, false);
+            }
+        }, 120);
+
         return filled;
     }
 
@@ -2026,7 +2071,13 @@
         if (plan) {
             let acted = 0;
             const summary = [];
+            const shouldFill = VNEDU.features.autoFill !== false;
             for (const mid of plan.clickModelIds) {
+                if (!shouldFill) {
+                    acted++;
+                    summary.push(`Ans[${mid}]`);
+                    continue;
+                }
                 await waitForStorylineControl(mid, 1400);
                 if (clickStorylineModel(mid)) {
                     acted++;
@@ -2035,9 +2086,14 @@
                 }
             }
             for (const ti of plan.textInputs) {
-                await waitForStorylineControl(ti.modelId, 1400);
                 const ans = ti.answer ?? shortAnswerKeyMap.get(ti.varName);
                 if (ans !== null && ans !== undefined && ans !== '') {
+                    if (!shouldFill) {
+                        acted++;
+                        summary.push(`${ti.varName}="${ans}"`);
+                        continue;
+                    }
+                    await waitForStorylineControl(ti.modelId, 1400);
                     if (setStorylineInput(ti.modelId, ti.varName, ans)) {
                         acted++;
                         summary.push(`${ti.varName}="${ans}"`);
@@ -2222,13 +2278,13 @@
         let solvedSlides = 0;
         try {
             await ensureScoringSlidesLoaded();
-            const outlineItems = Array.from(document.querySelectorAll('li[role="treeitem"]'));
+            const outlineItems = getLeafOutlineItems();
             let submitItem = null;
 
             if (outlineItems.length > 0) {
                 for (const item of outlineItems) {
                     const txt = String(item.querySelector('.cs-listitem')?.innerText || item.innerText || item.textContent || '').split('\n')[0].trim();
-                    if (!txt || /^phần\s+[ivx]+/i.test(txt)) continue;
+                    if (!txt) continue;
                     if (/nộp bài|submit|kết quả/i.test(txt)) {
                         submitItem = item;
                         continue;
@@ -2284,11 +2340,15 @@
             if (sid && !autoSolvedSlides.has(sid)) {
                 isAutoSteppingSlide = true;
                 try {
-                    autoSolvedSlides.add(sid);
                     const res = await solveCurrentStorylineSlide();
-                    if (res.solved && VNEDU.features.autoNextQuestion !== false) {
-                        await VNEDU.delay(550);
-                        await advanceToNextStorylineSlide(true);
+                    if (res.solved) {
+                        autoSolvedSlides.add(sid);
+                        if (VNEDU.features.autoNextQuestion !== false) {
+                            await VNEDU.delay(550);
+                            await advanceToNextStorylineSlide(true);
+                        }
+                    } else if (res.reason === 'theory_or_submit_slide') {
+                        autoSolvedSlides.add(sid);
                     }
                 } finally {
                     isAutoSteppingSlide = false;
@@ -2306,6 +2366,8 @@
         } catch (e) {}
     }
 
+    let configSyncedFromParent = false;
+
     if (typeof win.addEventListener === 'function') {
         win.addEventListener('message', async (ev) => {
             const d = ev.data;
@@ -2313,11 +2375,14 @@
             if (d.type === 'VNEDU_SCORM_CMD') {
                 if (typeof d.autoNextQuestion === 'boolean') VNEDU.features.autoNextQuestion = d.autoNextQuestion;
                 if (typeof d.autoSubmit === 'boolean') VNEDU.features.autoSubmit = d.autoSubmit;
+                if (typeof d.autoFill === 'boolean') VNEDU.features.autoFill = d.autoFill;
                 const hasChildFrames = document.querySelectorAll('iframe').length > 0;
                 if (hasChildFrames) relayToChildFrames(d);
                 if (d.cmd === 'complete_100') {
+                    try { win.top.postMessage({ type: 'VNEDU_SCORM_ACK', cmd: d.cmd }, '*'); } catch (e) {}
                     completeScorm100(d.scoreRaw ?? 100);
                 } else if (getActiveStorylineSlideId() || document.querySelector('[role="treeitem"], #slide-window')) {
+                    try { win.top.postMessage({ type: 'VNEDU_SCORM_ACK', cmd: d.cmd }, '*'); } catch (e) {}
                     if (d.cmd === 'solve_current') {
                         const res = await solveCurrentStorylineSlide();
                         if (res.solved && VNEDU.features.autoNextQuestion !== false) {
@@ -2329,11 +2394,25 @@
                     }
                 }
             } else if (d.type === 'VNEDU_SYNC_CONFIG' && d.config) {
+                const wasAuto = !!VNEDU.features.autoSolve;
+                configSyncedFromParent = true;
                 if (d.config.features) Object.assign(VNEDU.features, d.config.features);
                 if (d.config.featureConfigs) Object.assign(VNEDU.featureConfigs, d.config.featureConfigs);
+                if (!wasAuto && VNEDU.features.autoSolve) autoSolvedSlides.clear();
                 relayToChildFrames(d);
             }
         });
+    }
+
+    // Request live config (autoSolve/autoFill/autoNextQuestion/apiKey) from top LMS frame on SCORM iframe load
+    if (!VNEDU.isTopFrame && (VNEDU.isScormHost || /story|index_lms|player-compress/i.test(location.href || ''))) {
+        const reqCfg = () => {
+            if (configSyncedFromParent) return;
+            try { win.top.postMessage({ type: 'VNEDU_REQUEST_CONFIG' }, '*'); } catch (e) {}
+        };
+        VNEDU.timers.setTimeout(reqCfg, 350);
+        VNEDU.timers.setTimeout(reqCfg, 1400);
+        VNEDU.timers.setTimeout(reqCfg, 3000);
     }
 
     VNEDU.scorm = {
@@ -2637,8 +2716,34 @@
         return true;
     }
 
+    /* Late-injection hydration (e.g. Mobile Bookmarklet pasted AFTER opening a lesson!) */
+    async function hydrateUnitMetaIfMissing() {
+        const { courseId, courseModuleId } = resolveContextIds();
+        if (!courseModuleId || (VNEDU.state.moduleId && VNEDU.state.itemId)) return;
+        try {
+            const info = await VNEDU.net.callVneduApi('/service/study/getNhiemVuStudyInformation', { nhiemVuId: courseModuleId });
+            const d = info?.data?.data || info?.data;
+            if (d?.courseModule) {
+                VNEDU.state.courseId = String(d.courseModule.course_id || courseId || '');
+                VNEDU.state.courseModuleId = String(d.courseModule.id || courseModuleId);
+                VNEDU.state.moduleId = String(d.courseModule.module_id || '');
+                if (d.hocLieu?.id) VNEDU.state.itemId = String(d.hocLieu.id);
+            }
+            if (VNEDU.state.moduleId === '5' && VNEDU.state.itemId && !VNEDU.state.activeScormMeta?.scormIdActive) {
+                const sc = await VNEDU.net.callVneduApi('/module/lms/service/lessonScorm/study', {
+                    id: VNEDU.state.itemId, cid: VNEDU.state.courseId, cMId: VNEDU.state.courseModuleId, reset: 0
+                });
+                const sd = sc?.data?.data;
+                if (sd?.scormIdActive) {
+                    VNEDU.state.activeScormMeta = { scormIdActive: String(sd.scormIdActive), scormVersion: String(sd.scormVersion || '2004') };
+                }
+            }
+        } catch (e) {}
+    }
+
     /* Unified Smart Skip dispatcher */
     async function skipCurrentMediaUnit() {
+        await hydrateUnitMetaIfMissing();
         const mod = String(VNEDU.state.moduleId || '');
         if (mod === '6' || document.querySelector('video[id^="video-"]')) return await skipNativeVideoModule6();
         if (mod === '12') return await skipEmbedVideoModule12();
@@ -2700,6 +2805,7 @@
         skipPresentationModule3,
         skipFreeDocModule7,
         skipScormModule5,
+        hydrateUnitMetaIfMissing,
         skipCurrentMediaUnit,
         clickNextIncompleteCourseUnit,
         broadcastToIframes
@@ -2722,14 +2828,20 @@
         if (!el) return false;
         const str = String(value ?? '');
         try {
+            el.focus?.();
             const proto = el.tagName === 'TEXTAREA'
                 ? HTMLTextAreaElement.prototype
                 : (el.tagName === 'SELECT' ? HTMLSelectElement.prototype : HTMLInputElement.prototype);
             const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
             if (setter) setter.call(el, str);
             else el.value = str;
-            el.dispatchEvent(new Event('input', { bubbles: true }));
+            try {
+                el.dispatchEvent(new InputEvent('input', { bubbles: true, data: str, inputType: 'insertText' }));
+            } catch (e) {
+                el.dispatchEvent(new Event('input', { bubbles: true }));
+            }
             el.dispatchEvent(new Event('change', { bubbles: true }));
+            el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'Enter' }));
             el.dispatchEvent(new Event('blur', { bubbles: true }));
             return true;
         } catch (e) {
@@ -2886,12 +2998,19 @@
                     const res = VNEDU.solver.resolveSingleOption(meta.answer, spec.options);
                     targetIdx = res.index;
                 }
-                const target = radios.find(r => Number(r.value) === targetIdx) || radios[targetIdx];
+                const isZeroBased = radios.some(r => String(r.value) === '0');
+                const target = (isZeroBased ? radios.find(r => Number(r.value) === targetIdx) : null) || radios[targetIdx];
                 if (!target || target.disabled) return false;
-                target.click();
                 if (!target.checked) {
-                    target.checked = true;
-                    target.dispatchEvent(new Event('change', { bubbles: true }));
+                    const lbl = target.closest('label') || (target.id ? w.querySelector(`label[for="${target.id}"]`) : null);
+                    target.focus?.();
+                    if (lbl && lbl !== target) lbl.click();
+                    if (!target.checked) target.click();
+                    if (!target.checked) {
+                        target.checked = true;
+                        target.dispatchEvent(new Event('input', { bubbles: true }));
+                        target.dispatchEvent(new Event('change', { bubbles: true }));
+                    }
                 }
                 return true;
             }
@@ -2900,15 +3019,19 @@
                 const boxes = Array.from(w.querySelectorAll(`input[type="checkbox"][name="question-${qId}-ans"], input[type="checkbox"]`));
                 const wanted = new Set(Array.isArray(meta.indices) ? meta.indices.map(Number) : []);
                 if (wanted.size === 0) return false;
+                const isZeroBased = boxes.some(b => String(b.value) === '0');
                 let changed = 0;
                 boxes.forEach((cb, idx) => {
                     if (cb.disabled) return;
-                    const valIdx = Number.isFinite(Number(cb.value)) && cb.value !== '' ? Number(cb.value) : idx;
+                    const valIdx = (isZeroBased && Number.isFinite(Number(cb.value)) && cb.value !== '') ? Number(cb.value) : idx;
                     const shouldCheck = wanted.has(valIdx);
                     if (cb.checked !== shouldCheck) {
-                        cb.click();
+                        const lbl = cb.closest('label') || (cb.id ? w.querySelector(`label[for="${cb.id}"]`) : null);
+                        if (lbl && lbl !== cb) lbl.click();
+                        if (cb.checked !== shouldCheck) cb.click();
                         if (cb.checked !== shouldCheck) {
                             cb.checked = shouldCheck;
+                            cb.dispatchEvent(new Event('input', { bubbles: true }));
                             cb.dispatchEvent(new Event('change', { bubbles: true }));
                         }
                         changed++;
@@ -2921,13 +3044,20 @@
                 const rows = Array.isArray(meta.rows) ? meta.rows : [];
                 if (rows.length === 0) return false;
                 let filled = 0;
+                const trList = Array.from(w.querySelectorAll('table.table-question tbody tr, tbody tr'));
                 rows.forEach((colIdx, rowIdx) => {
-                    const radio = w.querySelector(`input[type="radio"][name="selected_answers[${qId}][${rowIdx}]"][value="${colIdx}"]`);
+                    const namedRadios = Array.from(w.querySelectorAll(`input[type="radio"][name="selected_answers[${qId}][${rowIdx}]"]`));
+                    const rowRadios = namedRadios.length > 0 ? namedRadios : Array.from(trList[rowIdx]?.querySelectorAll('input[type="radio"]') || []);
+                    const isZeroBased = rowRadios.some(r => String(r.value) === '0');
+                    const radio = (isZeroBased ? rowRadios.find(r => String(r.value) === String(colIdx)) : null) || rowRadios[colIdx];
                     if (radio && !radio.disabled) {
-                        radio.click();
                         if (!radio.checked) {
-                            radio.checked = true;
-                            radio.dispatchEvent(new Event('change', { bubbles: true }));
+                            radio.click();
+                            if (!radio.checked) {
+                                radio.checked = true;
+                                radio.dispatchEvent(new Event('input', { bubbles: true }));
+                                radio.dispatchEvent(new Event('change', { bubbles: true }));
+                            }
                         }
                         filled++;
                     }
@@ -2936,7 +3066,7 @@
             }
 
             if (qType === 'free_text') {
-                const ta = w.querySelector('textarea, input[type="text"]');
+                const ta = w.querySelector('textarea, input[type="text"], input[type="number"], input:not([type="radio"]):not([type="checkbox"]):not([type="hidden"]):not([type="button"]):not([type="submit"])');
                 if (!ta || ta.disabled) return false;
                 return setNativeValue(ta, meta.answer);
             }
@@ -3092,17 +3222,34 @@
         let solvedCount = 0;
         let lastWrapper = null;
         try {
+            // Track whether SCORM iframe actually has YANZVNEDU running (Extension/Tampermonkey vs Mobile Bookmarklet)
+            let lastScormAckAt = 0;
+            const onScormAck = (ev) => {
+                if (ev.data?.type === 'VNEDU_SCORM_ACK') lastScormAckAt = Date.now();
+            };
+
             // Check if SCORM iframe is present on top frame -> delegate SCORM solve!
             const scormIframe = document.querySelector('iframe[src*="lessonScormPlayer"], iframe[src*="scorm-player"], iframe[src*="edu-lms"]');
             const wrappers = Array.from(document.querySelectorAll('.question-wrapper[id^="question-"]'));
             if (wrappers.length === 0 && scormIframe) {
+                const cmdSentAt = Date.now();
+                win.addEventListener('message', onScormAck);
                 VNEDU.media?.broadcastToIframes?.({
                     type: 'VNEDU_SCORM_CMD',
                     cmd: forceAll ? 'solve_all' : 'solve_current',
+                    autoFill: VNEDU.features.autoFill !== false,
                     autoNextQuestion: VNEDU.features.autoNextQuestion !== false,
                     autoSubmit: !!VNEDU.features.autoSubmit
                 });
                 VNEDU.toast(forceAll ? '🚀 Đã gửi lệnh giải toàn bộ bài SCORM (Tier 0 100%)!' : '⚡ Đã gửi lệnh giải slide SCORM hiện tại!', 1800);
+                await VNEDU.delay(850);
+                win.removeEventListener('message', onScormAck);
+                // Mobile Bookmarklet fallback: cross-origin SCORM iframe can't receive bookmarklet injection -> complete SCORM 100% directly!
+                if (lastScormAckAt < cmdSentAt && VNEDU.isLiveOrigin) {
+                    VNEDU.appendLog('[Mobile Bookmarklet] Không thấy Extension trong iframe SCORM -> tự hoàn thành SCORM 100% qua LMS.');
+                    await VNEDU.media?.hydrateUnitMetaIfMissing?.();
+                    await VNEDU.media?.skipScormModule5?.(100);
+                }
                 return 1;
             }
 
@@ -3200,13 +3347,16 @@
     let togglePill = null;
     let activeTab = 'solve';
 
-    // Listen to child SCORM iframe toast & log events
+    const MOBILE_BOOKMARKLET = "javascript:fetch('https://cdn.jsdelivr.net/gh/BaoNamYz/YANZVNEDU@main/yanzvnedu.min.js?t='+Date.now()).then(r=>r.text()).then(eval)";
+
+    // Listen to child SCORM iframe toast, log & config-sync requests
     if (typeof win.addEventListener === 'function') {
         win.addEventListener('message', (ev) => {
             const d = ev.data;
             if (!d || typeof d !== 'object') return;
             if (d.type === 'VNEDU_TOAST' && d.msg) VNEDU.toast(d.msg, d.duration || 2200);
             if (d.type === 'VNEDU_LOG' && d.line) VNEDU.appendLog(d.line);
+            if (d.type === 'VNEDU_REQUEST_CONFIG') syncConfigToIframes();
         });
     }
 
@@ -3217,19 +3367,38 @@
         });
     }
 
+    function copyTextFallback(text) {
+        try {
+            if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                navigator.clipboard.writeText(text).catch(() => {});
+                return true;
+            }
+        } catch (e) {}
+        try {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            ta.remove();
+            return true;
+        } catch (e) { return false; }
+    }
+
     function injectStyles() {
         if (document.getElementById('yanzvnedu-styles')) return;
         const st = document.createElement('style');
         st.id = 'yanzvnedu-styles';
         st.textContent = `
             #yanzvnedu-pill {
-                position: fixed; top: 14px; right: 16px; z-index: 2147483646;
+                position: fixed; top: 14px; right: 12px; z-index: 2147483646;
                 background: linear-gradient(135deg, rgba(15,23,42,0.95), rgba(30,41,59,0.95));
                 border: 1.5px solid #38bdf8; border-radius: 999px;
                 padding: 7px 14px; cursor: pointer; display: flex; align-items: center; gap: 8px;
                 color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
                 font-size: 12.5px; font-weight: 700; box-shadow: 0 6px 22px rgba(2,132,199,0.35);
-                user-select: none; transition: transform 0.15s ease;
+                user-select: none; touch-action: manipulation; transition: transform 0.15s ease;
             }
             #yanzvnedu-pill:hover { transform: translateY(-1px); }
             #yanzvnedu-pill .yv-dot {
@@ -3237,7 +3406,7 @@
                 box-shadow: 0 0 8px #22c55e;
             }
             #yanzvnedu-menu {
-                position: fixed; top: 58px; right: 16px; width: 375px; max-height: 82vh;
+                position: fixed; top: 58px; right: 10px; width: min(375px, calc(100vw - 20px)); max-height: 78vh;
                 z-index: 2147483646; display: none; flex-direction: column;
                 background: rgba(11, 17, 32, 0.94); backdrop-filter: blur(14px);
                 border: 1px solid rgba(56, 189, 248, 0.45); border-radius: 14px;
@@ -3248,7 +3417,7 @@
             .yv-hdr {
                 display: flex; align-items: center; justify-content: space-between;
                 padding: 11px 14px; background: rgba(30, 41, 59, 0.78);
-                border-bottom: 1px solid rgba(148,163,184,0.18); cursor: move; user-select: none;
+                border-bottom: 1px solid rgba(148,163,184,0.18); cursor: move; user-select: none; touch-action: none;
             }
             .yv-brand {
                 font-weight: 800; font-size: 14px; letter-spacing: 0.4px;
@@ -3308,8 +3477,8 @@
                 white-space: pre-wrap; word-break: break-word;
             }
             #yanzvnedu-hud {
-                position: fixed; bottom: 16px; left: 16px; z-index: 2147483645;
-                max-width: 380px; background: rgba(11,17,32,0.93); backdrop-filter: blur(10px);
+                position: fixed; bottom: 16px; left: 12px; z-index: 2147483645;
+                max-width: min(380px, calc(100vw - 24px)); background: rgba(11,17,32,0.93); backdrop-filter: blur(10px);
                 border: 1px solid rgba(56,189,248,0.45); border-radius: 12px; padding: 9px 13px;
                 color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
                 font-size: 12px; box-shadow: 0 10px 28px rgba(0,0,0,0.5); display: none;
@@ -3322,22 +3491,38 @@
 
     function makeDraggable(panel, handle) {
         let dragging = false, startX = 0, startY = 0, origLeft = 0, origTop = 0;
-        handle.addEventListener('mousedown', (e) => {
-            if (e.target.tagName === 'BUTTON') return;
+        const begin = (clientX, clientY) => {
             dragging = true;
             const r = panel.getBoundingClientRect();
-            startX = e.clientX; startY = e.clientY;
+            startX = clientX; startY = clientY;
             origLeft = r.left; origTop = r.top;
             panel.style.right = 'auto';
             panel.style.left = origLeft + 'px';
             panel.style.top = origTop + 'px';
-        });
-        win.addEventListener('mousemove', (e) => {
+        };
+        const move = (clientX, clientY) => {
             if (!dragging) return;
-            panel.style.left = Math.max(4, origLeft + (e.clientX - startX)) + 'px';
-            panel.style.top = Math.max(4, origTop + (e.clientY - startY)) + 'px';
+            const maxLeft = Math.max(4, win.innerWidth - Math.min(panel.offsetWidth || 300, win.innerWidth) - 4);
+            const maxTop = Math.max(4, win.innerHeight - 56);
+            panel.style.left = Math.min(maxLeft, Math.max(4, origLeft + (clientX - startX))) + 'px';
+            panel.style.top = Math.min(maxTop, Math.max(4, origTop + (clientY - startY))) + 'px';
+        };
+        handle.addEventListener('mousedown', (e) => {
+            if (e.target.tagName === 'BUTTON') return;
+            begin(e.clientX, e.clientY);
         });
+        win.addEventListener('mousemove', (e) => move(e.clientX, e.clientY));
         win.addEventListener('mouseup', () => { dragging = false; });
+
+        handle.addEventListener('touchstart', (e) => {
+            if (e.target.tagName === 'BUTTON' || !e.touches?.[0]) return;
+            begin(e.touches[0].clientX, e.touches[0].clientY);
+        }, { passive: true });
+        win.addEventListener('touchmove', (e) => {
+            if (!dragging || !e.touches?.[0]) return;
+            move(e.touches[0].clientX, e.touches[0].clientY);
+        }, { passive: true });
+        win.addEventListener('touchend', () => { dragging = false; }, { passive: true });
     }
 
     function updateStatusBox() {
@@ -3439,7 +3624,8 @@
                         </select>
                     </div>
                     <div class="yv-row"><span>Hiện HUD đáp án nổi</span><input type="checkbox" id="yv-tg-hud"></div>
-                    <div class="yv-status">Mẹo: Bài SCORM [BÀI HỌC SỐ] (Toán, Tiếng Anh) tự giải Tier 0 100% KHÔNG cần API Key. Đề thi kiểm tra (COC) nên dùng Gemini (AIza...) để đọc đồ thị/hình ảnh chuẩn nhất.</div>
+                    <button class="yv-btn ghost" id="yv-btn-copy-mobile">📱 Copy Code Dán Điện Thoại (1 dòng)</button>
+                    <div class="yv-status">Mẹo: Bài SCORM [BÀI HỌC SỐ] (Toán, Tiếng Anh) tự giải Tier 0 100% KHÔNG cần API Key. Trên điện thoại bấm nút trên để lấy code Bookmarklet dán vào thanh địa chỉ trình duyệt.</div>
                 </div>
 
                 <div class="yv-sec" data-sec="logs">
@@ -3475,7 +3661,7 @@
         document.getElementById('yv-btn-next-unit').onclick = () => VNEDU.media?.clickNextIncompleteCourseUnit?.();
 
         // Bind checkboxes
-        const bindToggle = (elId, key) => {
+        const bindToggle = (elId, key, onEnable) => {
             const el = document.getElementById(elId);
             if (!el) return;
             el.checked = !!VNEDU.features[key];
@@ -3483,9 +3669,12 @@
                 VNEDU.features[key] = el.checked;
                 VNEDU.saveConfig();
                 syncConfigToIframes();
+                if (el.checked && typeof onEnable === 'function') onEnable();
             };
         };
-        bindToggle('yv-tg-autosolve', 'autoSolve');
+        bindToggle('yv-tg-autosolve', 'autoSolve', () => {
+            VNEDU.exam?.solveVisibleQuestions?.(false);
+        });
         bindToggle('yv-tg-autofill', 'autoFill');
         bindToggle('yv-tg-verify', 'doubleCheck');
         bindToggle('yv-tg-autonext', 'autoNextQuestion');
@@ -3522,8 +3711,13 @@
             if (r?.ok) VNEDU.toast(`✅ Key OK (${r.provider.toUpperCase()} · ${r.model || 'ready'})!`, 2600);
             else VNEDU.toast(`❌ Lỗi Key: ${r?.error || 'Không hợp lệ'}`, 3200);
         };
+        document.getElementById('yv-btn-copy-mobile').onclick = () => {
+            copyTextFallback(MOBILE_BOOKMARKLET);
+            VNEDU.toast('📱 Đã copy code 1 dòng dán điện thoại!', 2200);
+        };
         document.getElementById('yv-btn-copy-logs').onclick = () => {
-            try { navigator.clipboard.writeText(VNEDU.getLogs().join('\n')); VNEDU.toast('📋 Đã copy nhật ký!', 1500); } catch (e) {}
+            copyTextFallback(VNEDU.getLogs().join('\n'));
+            VNEDU.toast('📋 Đã copy nhật ký!', 1500);
         };
         document.getElementById('yv-btn-clear-logs').onclick = () => { VNEDU.clearLogs(); refreshLogsBox(); };
 
@@ -3569,7 +3763,7 @@
     }
 
     VNEDU.onBodyReady(renderMenu);
-    VNEDU.ui = { renderMenu, updateStatusBox };
+    VNEDU.ui = { renderMenu, updateStatusBox, syncConfigToIframes, MOBILE_BOOKMARKLET };
 })(__yanz_vnedu_scope);
 
 })();

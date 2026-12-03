@@ -10,13 +10,16 @@
     let togglePill = null;
     let activeTab = 'solve';
 
-    // Listen to child SCORM iframe toast & log events
+    const MOBILE_BOOKMARKLET = "javascript:fetch('https://cdn.jsdelivr.net/gh/BaoNamYz/YANZVNEDU@main/yanzvnedu.min.js?t='+Date.now()).then(r=>r.text()).then(eval)";
+
+    // Listen to child SCORM iframe toast, log & config-sync requests
     if (typeof win.addEventListener === 'function') {
         win.addEventListener('message', (ev) => {
             const d = ev.data;
             if (!d || typeof d !== 'object') return;
             if (d.type === 'VNEDU_TOAST' && d.msg) VNEDU.toast(d.msg, d.duration || 2200);
             if (d.type === 'VNEDU_LOG' && d.line) VNEDU.appendLog(d.line);
+            if (d.type === 'VNEDU_REQUEST_CONFIG') syncConfigToIframes();
         });
     }
 
@@ -27,19 +30,38 @@
         });
     }
 
+    function copyTextFallback(text) {
+        try {
+            if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                navigator.clipboard.writeText(text).catch(() => {});
+                return true;
+            }
+        } catch (e) {}
+        try {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            ta.remove();
+            return true;
+        } catch (e) { return false; }
+    }
+
     function injectStyles() {
         if (document.getElementById('yanzvnedu-styles')) return;
         const st = document.createElement('style');
         st.id = 'yanzvnedu-styles';
         st.textContent = `
             #yanzvnedu-pill {
-                position: fixed; top: 14px; right: 16px; z-index: 2147483646;
+                position: fixed; top: 14px; right: 12px; z-index: 2147483646;
                 background: linear-gradient(135deg, rgba(15,23,42,0.95), rgba(30,41,59,0.95));
                 border: 1.5px solid #38bdf8; border-radius: 999px;
                 padding: 7px 14px; cursor: pointer; display: flex; align-items: center; gap: 8px;
                 color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
                 font-size: 12.5px; font-weight: 700; box-shadow: 0 6px 22px rgba(2,132,199,0.35);
-                user-select: none; transition: transform 0.15s ease;
+                user-select: none; touch-action: manipulation; transition: transform 0.15s ease;
             }
             #yanzvnedu-pill:hover { transform: translateY(-1px); }
             #yanzvnedu-pill .yv-dot {
@@ -47,7 +69,7 @@
                 box-shadow: 0 0 8px #22c55e;
             }
             #yanzvnedu-menu {
-                position: fixed; top: 58px; right: 16px; width: 375px; max-height: 82vh;
+                position: fixed; top: 58px; right: 10px; width: min(375px, calc(100vw - 20px)); max-height: 78vh;
                 z-index: 2147483646; display: none; flex-direction: column;
                 background: rgba(11, 17, 32, 0.94); backdrop-filter: blur(14px);
                 border: 1px solid rgba(56, 189, 248, 0.45); border-radius: 14px;
@@ -58,7 +80,7 @@
             .yv-hdr {
                 display: flex; align-items: center; justify-content: space-between;
                 padding: 11px 14px; background: rgba(30, 41, 59, 0.78);
-                border-bottom: 1px solid rgba(148,163,184,0.18); cursor: move; user-select: none;
+                border-bottom: 1px solid rgba(148,163,184,0.18); cursor: move; user-select: none; touch-action: none;
             }
             .yv-brand {
                 font-weight: 800; font-size: 14px; letter-spacing: 0.4px;
@@ -118,8 +140,8 @@
                 white-space: pre-wrap; word-break: break-word;
             }
             #yanzvnedu-hud {
-                position: fixed; bottom: 16px; left: 16px; z-index: 2147483645;
-                max-width: 380px; background: rgba(11,17,32,0.93); backdrop-filter: blur(10px);
+                position: fixed; bottom: 16px; left: 12px; z-index: 2147483645;
+                max-width: min(380px, calc(100vw - 24px)); background: rgba(11,17,32,0.93); backdrop-filter: blur(10px);
                 border: 1px solid rgba(56,189,248,0.45); border-radius: 12px; padding: 9px 13px;
                 color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
                 font-size: 12px; box-shadow: 0 10px 28px rgba(0,0,0,0.5); display: none;
@@ -132,22 +154,38 @@
 
     function makeDraggable(panel, handle) {
         let dragging = false, startX = 0, startY = 0, origLeft = 0, origTop = 0;
-        handle.addEventListener('mousedown', (e) => {
-            if (e.target.tagName === 'BUTTON') return;
+        const begin = (clientX, clientY) => {
             dragging = true;
             const r = panel.getBoundingClientRect();
-            startX = e.clientX; startY = e.clientY;
+            startX = clientX; startY = clientY;
             origLeft = r.left; origTop = r.top;
             panel.style.right = 'auto';
             panel.style.left = origLeft + 'px';
             panel.style.top = origTop + 'px';
-        });
-        win.addEventListener('mousemove', (e) => {
+        };
+        const move = (clientX, clientY) => {
             if (!dragging) return;
-            panel.style.left = Math.max(4, origLeft + (e.clientX - startX)) + 'px';
-            panel.style.top = Math.max(4, origTop + (e.clientY - startY)) + 'px';
+            const maxLeft = Math.max(4, win.innerWidth - Math.min(panel.offsetWidth || 300, win.innerWidth) - 4);
+            const maxTop = Math.max(4, win.innerHeight - 56);
+            panel.style.left = Math.min(maxLeft, Math.max(4, origLeft + (clientX - startX))) + 'px';
+            panel.style.top = Math.min(maxTop, Math.max(4, origTop + (clientY - startY))) + 'px';
+        };
+        handle.addEventListener('mousedown', (e) => {
+            if (e.target.tagName === 'BUTTON') return;
+            begin(e.clientX, e.clientY);
         });
+        win.addEventListener('mousemove', (e) => move(e.clientX, e.clientY));
         win.addEventListener('mouseup', () => { dragging = false; });
+
+        handle.addEventListener('touchstart', (e) => {
+            if (e.target.tagName === 'BUTTON' || !e.touches?.[0]) return;
+            begin(e.touches[0].clientX, e.touches[0].clientY);
+        }, { passive: true });
+        win.addEventListener('touchmove', (e) => {
+            if (!dragging || !e.touches?.[0]) return;
+            move(e.touches[0].clientX, e.touches[0].clientY);
+        }, { passive: true });
+        win.addEventListener('touchend', () => { dragging = false; }, { passive: true });
     }
 
     function updateStatusBox() {
@@ -249,7 +287,8 @@
                         </select>
                     </div>
                     <div class="yv-row"><span>Hiện HUD đáp án nổi</span><input type="checkbox" id="yv-tg-hud"></div>
-                    <div class="yv-status">Mẹo: Bài SCORM [BÀI HỌC SỐ] (Toán, Tiếng Anh) tự giải Tier 0 100% KHÔNG cần API Key. Đề thi kiểm tra (COC) nên dùng Gemini (AIza...) để đọc đồ thị/hình ảnh chuẩn nhất.</div>
+                    <button class="yv-btn ghost" id="yv-btn-copy-mobile">📱 Copy Code Dán Điện Thoại (1 dòng)</button>
+                    <div class="yv-status">Mẹo: Bài SCORM [BÀI HỌC SỐ] (Toán, Tiếng Anh) tự giải Tier 0 100% KHÔNG cần API Key. Trên điện thoại bấm nút trên để lấy code Bookmarklet dán vào thanh địa chỉ trình duyệt.</div>
                 </div>
 
                 <div class="yv-sec" data-sec="logs">
@@ -285,7 +324,7 @@
         document.getElementById('yv-btn-next-unit').onclick = () => VNEDU.media?.clickNextIncompleteCourseUnit?.();
 
         // Bind checkboxes
-        const bindToggle = (elId, key) => {
+        const bindToggle = (elId, key, onEnable) => {
             const el = document.getElementById(elId);
             if (!el) return;
             el.checked = !!VNEDU.features[key];
@@ -293,9 +332,12 @@
                 VNEDU.features[key] = el.checked;
                 VNEDU.saveConfig();
                 syncConfigToIframes();
+                if (el.checked && typeof onEnable === 'function') onEnable();
             };
         };
-        bindToggle('yv-tg-autosolve', 'autoSolve');
+        bindToggle('yv-tg-autosolve', 'autoSolve', () => {
+            VNEDU.exam?.solveVisibleQuestions?.(false);
+        });
         bindToggle('yv-tg-autofill', 'autoFill');
         bindToggle('yv-tg-verify', 'doubleCheck');
         bindToggle('yv-tg-autonext', 'autoNextQuestion');
@@ -332,8 +374,13 @@
             if (r?.ok) VNEDU.toast(`✅ Key OK (${r.provider.toUpperCase()} · ${r.model || 'ready'})!`, 2600);
             else VNEDU.toast(`❌ Lỗi Key: ${r?.error || 'Không hợp lệ'}`, 3200);
         };
+        document.getElementById('yv-btn-copy-mobile').onclick = () => {
+            copyTextFallback(MOBILE_BOOKMARKLET);
+            VNEDU.toast('📱 Đã copy code 1 dòng dán điện thoại!', 2200);
+        };
         document.getElementById('yv-btn-copy-logs').onclick = () => {
-            try { navigator.clipboard.writeText(VNEDU.getLogs().join('\n')); VNEDU.toast('📋 Đã copy nhật ký!', 1500); } catch (e) {}
+            copyTextFallback(VNEDU.getLogs().join('\n'));
+            VNEDU.toast('📋 Đã copy nhật ký!', 1500);
         };
         document.getElementById('yv-btn-clear-logs').onclick = () => { VNEDU.clearLogs(); refreshLogsBox(); };
 
@@ -379,5 +426,5 @@
     }
 
     VNEDU.onBodyReady(renderMenu);
-    VNEDU.ui = { renderMenu, updateStatusBox };
+    VNEDU.ui = { renderMenu, updateStatusBox, syncConfigToIframes, MOBILE_BOOKMARKLET };
 })(typeof window !== 'undefined' ? window : globalThis);

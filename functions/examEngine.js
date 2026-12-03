@@ -12,14 +12,20 @@
         if (!el) return false;
         const str = String(value ?? '');
         try {
+            el.focus?.();
             const proto = el.tagName === 'TEXTAREA'
                 ? HTMLTextAreaElement.prototype
                 : (el.tagName === 'SELECT' ? HTMLSelectElement.prototype : HTMLInputElement.prototype);
             const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
             if (setter) setter.call(el, str);
             else el.value = str;
-            el.dispatchEvent(new Event('input', { bubbles: true }));
+            try {
+                el.dispatchEvent(new InputEvent('input', { bubbles: true, data: str, inputType: 'insertText' }));
+            } catch (e) {
+                el.dispatchEvent(new Event('input', { bubbles: true }));
+            }
             el.dispatchEvent(new Event('change', { bubbles: true }));
+            el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'Enter' }));
             el.dispatchEvent(new Event('blur', { bubbles: true }));
             return true;
         } catch (e) {
@@ -176,12 +182,19 @@
                     const res = VNEDU.solver.resolveSingleOption(meta.answer, spec.options);
                     targetIdx = res.index;
                 }
-                const target = radios.find(r => Number(r.value) === targetIdx) || radios[targetIdx];
+                const isZeroBased = radios.some(r => String(r.value) === '0');
+                const target = (isZeroBased ? radios.find(r => Number(r.value) === targetIdx) : null) || radios[targetIdx];
                 if (!target || target.disabled) return false;
-                target.click();
                 if (!target.checked) {
-                    target.checked = true;
-                    target.dispatchEvent(new Event('change', { bubbles: true }));
+                    const lbl = target.closest('label') || (target.id ? w.querySelector(`label[for="${target.id}"]`) : null);
+                    target.focus?.();
+                    if (lbl && lbl !== target) lbl.click();
+                    if (!target.checked) target.click();
+                    if (!target.checked) {
+                        target.checked = true;
+                        target.dispatchEvent(new Event('input', { bubbles: true }));
+                        target.dispatchEvent(new Event('change', { bubbles: true }));
+                    }
                 }
                 return true;
             }
@@ -190,15 +203,19 @@
                 const boxes = Array.from(w.querySelectorAll(`input[type="checkbox"][name="question-${qId}-ans"], input[type="checkbox"]`));
                 const wanted = new Set(Array.isArray(meta.indices) ? meta.indices.map(Number) : []);
                 if (wanted.size === 0) return false;
+                const isZeroBased = boxes.some(b => String(b.value) === '0');
                 let changed = 0;
                 boxes.forEach((cb, idx) => {
                     if (cb.disabled) return;
-                    const valIdx = Number.isFinite(Number(cb.value)) && cb.value !== '' ? Number(cb.value) : idx;
+                    const valIdx = (isZeroBased && Number.isFinite(Number(cb.value)) && cb.value !== '') ? Number(cb.value) : idx;
                     const shouldCheck = wanted.has(valIdx);
                     if (cb.checked !== shouldCheck) {
-                        cb.click();
+                        const lbl = cb.closest('label') || (cb.id ? w.querySelector(`label[for="${cb.id}"]`) : null);
+                        if (lbl && lbl !== cb) lbl.click();
+                        if (cb.checked !== shouldCheck) cb.click();
                         if (cb.checked !== shouldCheck) {
                             cb.checked = shouldCheck;
+                            cb.dispatchEvent(new Event('input', { bubbles: true }));
                             cb.dispatchEvent(new Event('change', { bubbles: true }));
                         }
                         changed++;
@@ -211,13 +228,20 @@
                 const rows = Array.isArray(meta.rows) ? meta.rows : [];
                 if (rows.length === 0) return false;
                 let filled = 0;
+                const trList = Array.from(w.querySelectorAll('table.table-question tbody tr, tbody tr'));
                 rows.forEach((colIdx, rowIdx) => {
-                    const radio = w.querySelector(`input[type="radio"][name="selected_answers[${qId}][${rowIdx}]"][value="${colIdx}"]`);
+                    const namedRadios = Array.from(w.querySelectorAll(`input[type="radio"][name="selected_answers[${qId}][${rowIdx}]"]`));
+                    const rowRadios = namedRadios.length > 0 ? namedRadios : Array.from(trList[rowIdx]?.querySelectorAll('input[type="radio"]') || []);
+                    const isZeroBased = rowRadios.some(r => String(r.value) === '0');
+                    const radio = (isZeroBased ? rowRadios.find(r => String(r.value) === String(colIdx)) : null) || rowRadios[colIdx];
                     if (radio && !radio.disabled) {
-                        radio.click();
                         if (!radio.checked) {
-                            radio.checked = true;
-                            radio.dispatchEvent(new Event('change', { bubbles: true }));
+                            radio.click();
+                            if (!radio.checked) {
+                                radio.checked = true;
+                                radio.dispatchEvent(new Event('input', { bubbles: true }));
+                                radio.dispatchEvent(new Event('change', { bubbles: true }));
+                            }
                         }
                         filled++;
                     }
@@ -226,7 +250,7 @@
             }
 
             if (qType === 'free_text') {
-                const ta = w.querySelector('textarea, input[type="text"]');
+                const ta = w.querySelector('textarea, input[type="text"], input[type="number"], input:not([type="radio"]):not([type="checkbox"]):not([type="hidden"]):not([type="button"]):not([type="submit"])');
                 if (!ta || ta.disabled) return false;
                 return setNativeValue(ta, meta.answer);
             }
@@ -382,17 +406,34 @@
         let solvedCount = 0;
         let lastWrapper = null;
         try {
+            // Track whether SCORM iframe actually has YANZVNEDU running (Extension/Tampermonkey vs Mobile Bookmarklet)
+            let lastScormAckAt = 0;
+            const onScormAck = (ev) => {
+                if (ev.data?.type === 'VNEDU_SCORM_ACK') lastScormAckAt = Date.now();
+            };
+
             // Check if SCORM iframe is present on top frame -> delegate SCORM solve!
             const scormIframe = document.querySelector('iframe[src*="lessonScormPlayer"], iframe[src*="scorm-player"], iframe[src*="edu-lms"]');
             const wrappers = Array.from(document.querySelectorAll('.question-wrapper[id^="question-"]'));
             if (wrappers.length === 0 && scormIframe) {
+                const cmdSentAt = Date.now();
+                win.addEventListener('message', onScormAck);
                 VNEDU.media?.broadcastToIframes?.({
                     type: 'VNEDU_SCORM_CMD',
                     cmd: forceAll ? 'solve_all' : 'solve_current',
+                    autoFill: VNEDU.features.autoFill !== false,
                     autoNextQuestion: VNEDU.features.autoNextQuestion !== false,
                     autoSubmit: !!VNEDU.features.autoSubmit
                 });
                 VNEDU.toast(forceAll ? '🚀 Đã gửi lệnh giải toàn bộ bài SCORM (Tier 0 100%)!' : '⚡ Đã gửi lệnh giải slide SCORM hiện tại!', 1800);
+                await VNEDU.delay(850);
+                win.removeEventListener('message', onScormAck);
+                // Mobile Bookmarklet fallback: cross-origin SCORM iframe can't receive bookmarklet injection -> complete SCORM 100% directly!
+                if (lastScormAckAt < cmdSentAt && VNEDU.isLiveOrigin) {
+                    VNEDU.appendLog('[Mobile Bookmarklet] Không thấy Extension trong iframe SCORM -> tự hoàn thành SCORM 100% qua LMS.');
+                    await VNEDU.media?.hydrateUnitMetaIfMissing?.();
+                    await VNEDU.media?.skipScormModule5?.(100);
+                }
                 return 1;
             }
 

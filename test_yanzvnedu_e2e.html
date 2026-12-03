@@ -351,7 +351,58 @@
                     advScorm22.advanced === true && advScorm22.target === 'Câu 4' && scormNext22 === true &&
                     advExam22.advanced === true && advExam22.mode === 'button' && examNext22 === true);
 
-                const allPassed = failCount === 0 && passCount >= 22;
+                // 23. Auto-fill hardening (no radio double-uncheck, 1-based radio index, cross-origin config sync, mobile Bookmarklet UI + late meta hydration)
+                sb.innerHTML = `
+                    <input type="checkbox" id="acc-m23check" checked>
+                    <div class="question-wrapper" id="question-q23">
+                        <div class="text-base font-semibold">Câu 1-based radio:</div>
+                        <label><input type="radio" name="question-q23-ans" value="1"> Option A</label>
+                        <label><input type="radio" name="question-q23-ans" value="2"> Option B</label>
+                    </div>
+                `;
+                let uncheckClicks23 = 0;
+                const cb23 = document.getElementById('acc-m23check');
+                cb23.addEventListener('click', () => { uncheckClicks23++; });
+                window.VNEDU.scorm.clickStorylineModel('m23check');
+                const f23 = window.VNEDU.exam.fillQuestionDom(window.VNEDU.exam.extractQuestionSpecFromWrapper(document.getElementById('question-q23')), { index: 1, answer: 'Option B' });
+                const radio23B = document.querySelector('input[name="question-q23-ans"][value="2"]');
+
+                // Test VNEDU_REQUEST_CONFIG -> syncConfigToIframes broadcast
+                let syncedCfg23 = false;
+                const origBroadcast23 = window.VNEDU.media.broadcastToIframes;
+                window.VNEDU.media.broadcastToIframes = (msg) => {
+                    if (msg?.type === 'VNEDU_SYNC_CONFIG') syncedCfg23 = true;
+                };
+                window.dispatchEvent(new MessageEvent('message', { data: { type: 'VNEDU_REQUEST_CONFIG' } }));
+                window.VNEDU.media.broadcastToIframes = origBroadcast23;
+
+                // Test late-injection hydrateUnitMetaIfMissing (mobile bookmarklet pasted after opening lesson)
+                const prevFetch23 = window.fetch;
+                window.VNEDU.state.moduleId = '';
+                window.VNEDU.state.itemId = '';
+                window.VNEDU.state.courseId = 'c23';
+                window.VNEDU.state.courseModuleId = 'cm23';
+                window.VNEDU.state.activeScormMeta = null;
+                window.fetch = async (url) => {
+                    const u = String(url);
+                    if (u.includes('getNhiemVuStudyInformation')) {
+                        return { ok: true, status: 200, text: async () => JSON.stringify({ data: { courseModule: { id: 'cm23', course_id: 'c23', module_id: '5' }, hocLieu: { id: 'hl23' } } }) };
+                    }
+                    return { ok: true, status: 200, text: async () => JSON.stringify({ data: { scormIdActive: 'sc23', scormVersion: '2004' } }) };
+                };
+                await window.VNEDU.media.hydrateUnitMetaIfMissing();
+                window.fetch = prevFetch23;
+
+                const styleCss23 = document.getElementById('yanzvnedu-styles')?.textContent || '';
+                const mobileBtn23 = document.getElementById('yv-btn-copy-mobile');
+                log('23. Auto-fill hardening (no double-uncheck, 1-based radio, config sync, late hydration & mobile Bookmarklet UI)',
+                    cb23.checked === true && uncheckClicks23 === 0 &&
+                    f23 === true && radio23B?.checked === true &&
+                    syncedCfg23 === true &&
+                    window.VNEDU.state.moduleId === '5' && window.VNEDU.state.activeScormMeta?.scormIdActive === 'sc23' &&
+                    !!mobileBtn23 && styleCss23.includes('calc(100vw - 20px)'));
+
+                const allPassed = failCount === 0 && passCount >= 23;
                 document.title = allPassed ? 'YANZVNEDU_E2E_PASSED' : 'YANZVNEDU_E2E_FAILED';
                 log(`\nSUMMARY: ${passCount} PASSED, ${failCount} FAILS. STATUS: ${document.title}`, allPassed);
             } catch (err) {
