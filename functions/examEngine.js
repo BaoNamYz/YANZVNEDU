@@ -34,10 +34,19 @@
     }
 
     /* 1. EXTRACT QUESTION SPEC FROM RAW PACKET + LIVE VUE 3 DOM (LOSSLESS MATHJAX LATEX + IMAGES!) */
+    function getAttachOptionButtons(wrapper) {
+        return Array.from(wrapper.querySelectorAll('button')).filter(b => {
+            const cls = String(b.className || '');
+            const t = String(b.innerText || b.textContent || '').trim();
+            return (/^[A-H]$/i.test(t)) && (cls.includes('w-[42px]') || cls.includes('rounded-full') || cls.includes('uppercase'));
+        });
+    }
+
     function extractQuestionSpecFromWrapper(wrapper) {
         if (!wrapper) return null;
         const qId = String(wrapper.id || '').replace(/^question-/, '').trim();
-        const rawQ = qId ? VNEDU.state.examQuestions.get(qId) : null;
+        const baseQId = qId.replace(/_\d+$/, '');
+        const rawQ = (qId && VNEDU.state.examQuestions.get(qId)) || (baseQId && VNEDU.state.examQuestions.get(baseQId)) || null;
 
         // Shared passage/context for grouped CTGDPT 2018 questions (#question-group-...)
         const groupEl = wrapper.querySelector('[id^="question-group-"]');
@@ -67,6 +76,7 @@
         const missingInputs = Array.from(wrapper.querySelectorAll(`.value_${qId}, select[id^="value_"], input[id^="value_"]`));
         const freeTextarea = wrapper.querySelector('textarea');
         const ckEditable = wrapper.querySelector('.ck-editor__editable, .cke');
+        const attachBtns = getAttachOptionButtons(wrapper);
 
         if (!qType) {
             if (tableEl) qType = 'table';
@@ -75,6 +85,7 @@
             else if (missingInputs.length > 0) qType = 'select_missing_word';
             else if (checkboxes.length >= 2) qType = 'multiple_choice';
             else if (radios.length >= 2) qType = 'single_choice';
+            else if (attachBtns.length >= 2) qType = attachBtns.some(b => String(b.className || '').includes('rounded-[2px]')) ? 'multiple_choice' : 'single_choice';
             else if (ckEditable) qType = 'essay';
             else if (freeTextarea) qType = 'free_text';
             else qType = 'single_choice';
@@ -115,10 +126,14 @@
                 spec.imageUrls = [...imgUrls];
             } else {
                 const inputs = qType === 'multiple_choice' ? checkboxes : radios;
-                spec.options = inputs.map(inp => {
-                    const lbl = inp.closest('label') || wrapper.querySelector(`label[for="${inp.id}"]`) || inp.parentElement;
-                    return VNEDU.solver.domElementToCleanMathText(lbl);
-                });
+                if (inputs.length > 0) {
+                    spec.options = inputs.map(inp => {
+                        const lbl = inp.closest('label') || wrapper.querySelector(`label[for="${inp.id}"]`) || inp.parentElement;
+                        return VNEDU.solver.domElementToCleanMathText(lbl);
+                    });
+                } else if (attachBtns.length > 0) {
+                    spec.options = attachBtns.map(b => String(b.innerText || b.textContent || '').trim().toUpperCase());
+                }
             }
         } else if (qType === 'table') {
             if (rawQ?.answers?.cols && rawQ?.answers?.rows) {
@@ -182,6 +197,14 @@
                     const res = VNEDU.solver.resolveSingleOption(meta.answer, spec.options);
                     targetIdx = res.index;
                 }
+                if (radios.length === 0) {
+                    // QuestionDisplayAttach circle letter buttons (A/B/C/D)
+                    const aBtns = getAttachOptionButtons(w);
+                    const btn = aBtns[targetIdx];
+                    if (!btn || btn.disabled) return false;
+                    if (!String(btn.className || '').includes('bg-xanh')) btn.click();
+                    return true;
+                }
                 const isZeroBased = radios.some(r => String(r.value) === '0');
                 const target = (isZeroBased ? radios.find(r => Number(r.value) === targetIdx) : null) || radios[targetIdx];
                 if (!target || target.disabled) return false;
@@ -203,6 +226,15 @@
                 const boxes = Array.from(w.querySelectorAll(`input[type="checkbox"][name="question-${qId}-ans"], input[type="checkbox"]`));
                 const wanted = new Set(Array.isArray(meta.indices) ? meta.indices.map(Number) : []);
                 if (wanted.size === 0) return false;
+                if (boxes.length === 0) {
+                    const aBtns = getAttachOptionButtons(w);
+                    if (aBtns.length === 0) return false;
+                    aBtns.forEach((btn, idx) => {
+                        const isSel = String(btn.className || '').includes('bg-xanh');
+                        if (wanted.has(idx) !== isSel) btn.click();
+                    });
+                    return true;
+                }
                 const isZeroBased = boxes.some(b => String(b.value) === '0');
                 let changed = 0;
                 boxes.forEach((cb, idx) => {
@@ -368,11 +400,36 @@
         return solved;
     }
 
-    /* 3B. AUTO-ADVANCE TO NEXT QUESTION OR NEXT EXAM PAGE */
+    /* 3B. AUTO-ADVANCE TO NEXT QUESTION OR NEXT EXAM PAGE (Paginate.js <img alt="next"> + QuestionDoQuizBox + scroll) */
+    function isWrapperAnsweredInDom(w) {
+        if (!w) return false;
+        if (filledQuestionIds.has(w.id)) return true;
+        if (w.querySelector('input[type="radio"]:checked, input[type="checkbox"]:checked')) return true;
+        const ta = w.querySelector('textarea, input[type="text"]');
+        if (ta && String(ta.value || '').trim().length > 0) return true;
+        return false;
+    }
+
     function findNextExamButton() {
-        const btns = Array.from(document.querySelectorAll('button, a[role="button"]'));
+        const btns = Array.from(document.querySelectorAll('button, a[role="button"]')).filter(b =>
+            !b.disabled && b.getAttribute('aria-disabled') !== 'true' && !b.closest('#yanzvnedu-menu, #yanzvnedu-hud')
+        );
+        // 1. Exact vnEdu Paginate.js next-page button: <button><img alt="next" ...></button>
+        const imgNext = btns.find(b => !!b.querySelector('img[alt="next" i], img[src*="next" i], svg[data-icon*="right" i]'));
+        if (imgNext) return imgNext;
+        // 2. Exact vnEdu Paginate.js numbered page pills: active page has border-xanh + text-xanh -> click next numeric page button
+        const activePageBtn = btns.find(b => {
+            const c = String(b.className || '');
+            return c.includes('border-xanh') && c.includes('text-xanh') && /^\d+$/.test(String(b.innerText || b.textContent || '').trim());
+        });
+        if (activePageBtn) {
+            const nextNum = String(Number(String(activePageBtn.innerText || activePageBtn.textContent).trim()) + 1);
+            const sibs = Array.from(activePageBtn.parentElement?.querySelectorAll('button') || []);
+            const nextPill = sibs.find(b => !b.disabled && String(b.innerText || b.textContent || '').trim() === nextNum);
+            if (nextPill) return nextPill;
+        }
+        // 3. Explicit text/aria buttons ("Câu tiếp theo", "Trang sau", "Next", etc.)
         return btns.find(b => {
-            if (b.disabled || b.getAttribute('aria-disabled') === 'true') return false;
             const txt = String(b.innerText || b.textContent || '').trim();
             const aria = String(b.getAttribute('aria-label') || b.getAttribute('title') || '').trim();
             return /^(câu tiếp( theo)?|câu sau|trang sau|trang tiếp( theo)?|tiếp theo|tiếp tục|next)$/i.test(txt) ||
@@ -380,11 +437,18 @@
         }) || null;
     }
 
+    function findNextUnansweredQuizBox() {
+        const boxes = Array.from(document.querySelectorAll('button.aspect-square.cursor-pointer, button[class*="aspect-square"][class*="border-back1"]')).filter(b =>
+            !b.disabled && !b.closest('#yanzvnedu-menu, #yanzvnedu-hud') && !String(b.className || '').includes('bg-xanh')
+        );
+        return boxes[0] || null;
+    }
+
     function advanceToNextExamQuestion(currentWrapper = null) {
         const wrappers = Array.from(document.querySelectorAll('.question-wrapper[id^="question-"]'));
         if (wrappers.length > 1) {
             const curIdx = currentWrapper ? wrappers.indexOf(currentWrapper) : -1;
-            const nextUnfilled = wrappers.find((w, idx) => idx > curIdx && !filledQuestionIds.has(w.id));
+            const nextUnfilled = wrappers.find((w, idx) => idx > curIdx && !isWrapperAnsweredInDom(w));
             if (nextUnfilled) {
                 try { nextUnfilled.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
                 return { advanced: true, mode: 'scroll', id: nextUnfilled.id };
@@ -393,10 +457,79 @@
         const nextBtn = findNextExamButton();
         if (nextBtn) {
             nextBtn.click();
-            VNEDU.appendLog(`[Exam Auto-Next] Bấm nút "${String(nextBtn.innerText || 'Next').trim()}" qua câu/trang tiếp.`);
-            return { advanced: true, mode: 'button', text: String(nextBtn.innerText || '').trim() };
+            const lbl = String(nextBtn.innerText || nextBtn.querySelector('img')?.alt || 'Next').trim();
+            VNEDU.appendLog(`[Exam Auto-Next] Bấm nút "${lbl}" qua câu/trang tiếp.`);
+            return { advanced: true, mode: 'button', text: lbl };
+        }
+        const nextBox = findNextUnansweredQuizBox();
+        if (nextBox) {
+            nextBox.click();
+            const lbl = String(nextBox.innerText || nextBox.textContent || '').trim();
+            VNEDU.appendLog(`[Exam Auto-Next] Nhảy sang câu chưa làm #${lbl} qua Bảng câu hỏi.`);
+            return { advanced: true, mode: 'quizbox', text: lbl };
         }
         return { advanced: false };
+    }
+
+    async function solveScormFromTopFrameFallback(forceAll = false) {
+        await VNEDU.media?.hydrateUnitMetaIfMissing?.();
+        const scormPath = VNEDU.state.activeScormMeta?.scormPath || '';
+        let sheet = null;
+        if (scormPath && VNEDU.scorm?.extractAllScormAnswersFromBaseUrl) {
+            const baseUrl = /^https?:\/\//i.test(scormPath)
+                ? scormPath
+                : `https://edu-lms.lms.vnedu.vn/objectstorage4-lms-school/${scormPath}/`;
+            sheet = await VNEDU.scorm.extractAllScormAnswersFromBaseUrl(baseUrl);
+            if (sheet && sheet.slides?.length > 0) {
+                VNEDU.state.scormSheet = { ...sheet, activeIndex: 0 };
+                VNEDU.events.emit('scormAnswerSheet', VNEDU.state.scormSheet);
+                VNEDU.appendLog(`[Mobile SCORM 100%] Đã trích xuất ${sheet.slides.length} đáp án gốc: ` + sheet.slides.map(s => `${s.title}: ${s.label}`).join(' | '));
+            }
+        }
+        if (forceAll) {
+            await VNEDU.media?.skipScormModule5?.(100);
+            if (VNEDU.features.autoNextLesson) {
+                await VNEDU.delay(1100);
+                VNEDU.media?.clickNextIncompleteCourseUnit?.();
+            }
+        } else if (!sheet || !sheet.slides?.length) {
+            await VNEDU.media?.skipScormModule5?.(100);
+        } else {
+            VNEDU.toast(`📱 Đã hiện bảng ${sheet.slides.length} đáp án chuẩn 100%! Bấm "Giải toàn bộ" để chấm 100% ngay.`, 2800);
+        }
+        return sheet;
+    }
+
+    async function advanceCurrentQuestion() {
+        const wrappers = Array.from(document.querySelectorAll('.question-wrapper[id^="question-"]'));
+        if (wrappers.length > 0) {
+            const adv = advanceToNextExamQuestion();
+            if (adv.advanced) {
+                VNEDU.toast(`⏭️ Đã chuyển sang câu/trang tiếp (${adv.text || adv.id || adv.mode})`, 1400);
+                return true;
+            }
+            VNEDU.toast('ℹ️ Đã đến câu/trang cuối cùng.', 1600);
+            return false;
+        }
+        const scormIframe = document.querySelector('iframe[src*="lessonScormPlayer"], iframe[src*="scorm-player"], iframe[src*="edu-lms"]');
+        if (scormIframe) {
+            let acked = false;
+            const onAck = (ev) => { if (ev.data?.type === 'VNEDU_SCORM_ACK') acked = true; };
+            win.addEventListener('message', onAck);
+            VNEDU.media?.broadcastToIframes?.({ type: 'VNEDU_SCORM_CMD', cmd: 'next_slide', autoSubmit: !!VNEDU.features.autoSubmit });
+            await VNEDU.delay(650);
+            win.removeEventListener('message', onAck);
+            if (acked) return true;
+            // Mobile Bookmarklet fallback: advance answer sheet index or move to next lesson unit
+            const sh = VNEDU.state.scormSheet;
+            if (sh && Array.isArray(sh.slides) && sh.slides.length > 0 && (sh.activeIndex ?? 0) < sh.slides.length - 1) {
+                sh.activeIndex = (sh.activeIndex ?? 0) + 1;
+                VNEDU.events.emit('scormAnswerSheet', sh);
+                return true;
+            }
+            return VNEDU.media?.clickNextIncompleteCourseUnit?.() || false;
+        }
+        return VNEDU.media?.clickNextIncompleteCourseUnit?.() || false;
     }
 
     /* 4. SOLVE ONE OR ALL QUESTIONS ON ACTIVE PAGE */
@@ -428,11 +561,10 @@
                 VNEDU.toast(forceAll ? '🚀 Đã gửi lệnh giải toàn bộ bài SCORM (Tier 0 100%)!' : '⚡ Đã gửi lệnh giải slide SCORM hiện tại!', 1800);
                 await VNEDU.delay(850);
                 win.removeEventListener('message', onScormAck);
-                // Mobile Bookmarklet fallback: cross-origin SCORM iframe can't receive bookmarklet injection -> complete SCORM 100% directly!
+                // Mobile Bookmarklet fallback: cross-origin SCORM iframe can't run bookmarklet -> extract ALL Tier 0 answers over CORS + grade 100%!
                 if (lastScormAckAt < cmdSentAt && VNEDU.isLiveOrigin) {
-                    VNEDU.appendLog('[Mobile Bookmarklet] Không thấy Extension trong iframe SCORM -> tự hoàn thành SCORM 100% qua LMS.');
-                    await VNEDU.media?.hydrateUnitMetaIfMissing?.();
-                    await VNEDU.media?.skipScormModule5?.(100);
+                    VNEDU.appendLog('[Mobile Bookmarklet] Không thấy Extension trong iframe SCORM -> lấy bảng đáp án Tier 0 100% qua CORS.');
+                    await solveScormFromTopFrameFallback(forceAll);
                 }
                 return 1;
             }
@@ -511,6 +643,8 @@
         extractQuestionSpecFromWrapper,
         fillQuestionDom,
         advanceToNextExamQuestion,
+        advanceCurrentQuestion,
+        solveScormFromTopFrameFallback,
         solveVisibleQuestions,
         solveAiPracticeCards,
         resetFilledCache: () => filledQuestionIds.clear()

@@ -109,11 +109,11 @@ CODE JAVASCRIPT DAN TREN DIEN THOAI - YANZVNEDU v{VERSION}
 (Dung cho Chrome / Safari / Coc Coc / Kiwi / Via Mobile & F12 PC)
 =========================================================
 
-[CODE 1 DONG - COPY DONG NAY DE DAN] (jsDelivr CDN - nhanh nhat):
-javascript:fetch('https://cdn.jsdelivr.net/gh/BaoNamYz/YANZVNEDU@main/yanzvnedu.min.js?t='+Date.now()).then(r=>r.text()).then(eval)
-
-[CODE DU PHONG - CAP NHAT TUC THI] (GitHub Raw):
+[CODE 1 DONG - COPY DONG NAY DE DAN] (GitHub Raw - cap nhat tuc thi, khong dinh cache cu):
 javascript:fetch('https://raw.githubusercontent.com/BaoNamYz/YANZVNEDU/main/yanzvnedu.min.js?t='+Date.now()).then(r=>r.text()).then(eval)
+
+[CODE DU PHONG] (jsDelivr CDN):
+javascript:fetch('https://cdn.jsdelivr.net/gh/BaoNamYz/YANZVNEDU@main/yanzvnedu.min.js?t='+Date.now()).then(r=>r.text()).then(eval)
 
 ---------------------------------------------------------
 CACH DUNG TREN DIEN THOAI (ANDROID / IPHONE):

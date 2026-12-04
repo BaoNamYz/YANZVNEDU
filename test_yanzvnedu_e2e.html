@@ -454,7 +454,70 @@
                     gotStatus24 === 'completed' && gotProg24 === '1' &&
                     gotSendResult24 === true && clicked24 === 'todo3');
 
-                const allPassed = failCount === 0 && passCount >= 24;
+                // 25. Mobile SCORM hamburger drawer + labelStorylinePlanAnswers (A/B/C/D & Đúng/Sai) + COC Paginate <img alt="next"> + Attach button + id_<index> lookup
+                sb.innerHTML = `
+                    <div id="slide-label">slide: Câu 1</div>
+                    <button class="hamburger" id="mob_burger_25" aria-label="Bật/tắt thanh bên"></button>
+                    <div id="mob_drawer_25"></div>
+                `;
+                let mobNext25 = false;
+                document.getElementById('mob_burger_25').addEventListener('click', () => {
+                    document.getElementById('mob_drawer_25').innerHTML = `
+                        <ul>
+                            <li role="treeitem"><span class="cs-listitem">Câu 1</span></li>
+                            <li role="treeitem"><span class="cs-listitem" id="mob_c2_25">Câu 2</span></li>
+                        </ul>`;
+                    document.getElementById('mob_c2_25').addEventListener('click', () => { mobNext25 = true; });
+                });
+                const advMob25 = await window.VNEDU.scorm.advanceToNextStorylineSlide(false);
+
+                const lblAbcd25 = window.VNEDU.scorm.labelStorylinePlanAnswers({
+                    objects: [
+                        { kind: 'stategroup', id: 'optA25', xPos: 61, yPos: 130 },
+                        { kind: 'stategroup', id: 'optB25', xPos: 61, yPos: 210 },
+                        { kind: 'stategroup', id: 'optC25', xPos: 61, yPos: 290 },
+                        { kind: 'stategroup', id: 'optD25', xPos: 61, yPos: 370 },
+                        { kind: 'vectorshape', id: 'optA25', accType: 'radio', radioGroup: 'Button Set 1' },
+                        { kind: 'vectorshape', id: 'optB25', accType: 'radio', radioGroup: 'Button Set 1' },
+                        { kind: 'vectorshape', id: 'optC25', accType: 'radio', radioGroup: 'Button Set 1' },
+                        { kind: 'vectorshape', id: 'optD25', accType: 'radio', radioGroup: 'Button Set 1' }
+                    ]
+                }, { clickModelIds: ['optC25'], textInputs: [] });
+
+                const lblTf25 = window.VNEDU.scorm.labelStorylinePlanAnswers({
+                    objects: [
+                        { kind: 'stategroup', id: 'aT25', xPos: 110, yPos: 260 },
+                        { kind: 'stategroup', id: 'aF25', xPos: 168, yPos: 260 },
+                        { kind: 'stategroup', id: 'bT25', xPos: 110, yPos: 320 },
+                        { kind: 'stategroup', id: 'bF25', xPos: 168, yPos: 320 },
+                        { kind: 'vectorshape', id: 'aT25', accType: 'radio', radioGroup: 'a' },
+                        { kind: 'vectorshape', id: 'aF25', accType: 'radio', radioGroup: 'a' },
+                        { kind: 'vectorshape', id: 'bT25', accType: 'radio', radioGroup: 'b' },
+                        { kind: 'vectorshape', id: 'bF25', accType: 'radio', radioGroup: 'b' }
+                    ]
+                }, { clickModelIds: ['aT25', 'bF25'], textInputs: [] });
+
+                sb.innerHTML = `
+                    <div class="question-wrapper" id="question-q_raw_1_0" data-index="0">
+                        <button class="w-[42px] h-[42px] rounded-full uppercase" id="attA25">A</button>
+                        <button class="w-[42px] h-[42px] rounded-full uppercase" id="attB25">B</button>
+                    </div>
+                    <button id="pag_next_25" type="button"><img alt="next" src="/next.svg"></button>
+                `;
+                let attClicked25 = false, pagClicked25 = false;
+                document.getElementById('attA25').addEventListener('click', () => { attClicked25 = true; });
+                document.getElementById('pag_next_25').addEventListener('click', () => { pagClicked25 = true; });
+                const spec25 = window.VNEDU.exam.extractQuestionSpecFromWrapper(document.getElementById('question-q_raw_1_0'));
+                const fillAtt25 = window.VNEDU.exam.fillQuestionDom(spec25, { index: 0, answer: 'A' });
+                const advPag25 = window.VNEDU.exam.advanceToNextExamQuestion(document.getElementById('question-q_raw_1_0'));
+
+                log('25. Mobile SCORM hamburger drawer + A/B/C/D & Đúng/Sai labels + COC Paginate <img alt="next"> + Attach button + id_<idx> lookup',
+                    advMob25.advanced === true && advMob25.target === 'Câu 2' && mobNext25 === true &&
+                    lblAbcd25 === 'C' && lblTf25 === 'a: Đúng | b: Sai' &&
+                    spec25.stem.includes('x^3') && fillAtt25 === true && attClicked25 === true &&
+                    advPag25.advanced === true && pagClicked25 === true && !!document.getElementById('yv-btn-next-q'));
+
+                const allPassed = failCount === 0 && passCount >= 25;
                 document.title = allPassed ? 'YANZVNEDU_E2E_PASSED' : 'YANZVNEDU_E2E_FAILED';
                 log(`\nSUMMARY: ${passCount} PASSED, ${failCount} FAILS. STATUS: ${document.title}`, allPassed);
             } catch (err) {

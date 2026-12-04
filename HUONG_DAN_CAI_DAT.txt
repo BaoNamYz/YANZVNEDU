@@ -1,5 +1,5 @@
 =========================================================
-HUONG DAN CAI DAT YANZVNEDU v1.0.5 (vnEdu LMS)
+HUONG DAN CAI DAT YANZVNEDU v1.0.6 (vnEdu LMS)
 =========================================================
 
 CACH 1: Chrome / Edge / Coc Coc Extension (KHUYEN DUNG TREN PC)
@@ -15,7 +15,7 @@ CACH 2: Tampermonkey / Violentmonkey
 
 CACH 3: CODE JAVASCRIPT 1 DONG DAN TREN DIEN THOAI (BOOKMARKLET)
 - Copy 1 dong sau (xem chi tiet them trong file CODE_DAN_DIEN_THOAI.txt):
-  javascript:fetch('https://cdn.jsdelivr.net/gh/BaoNamYz/YANZVNEDU@main/yanzvnedu.min.js?t='+Date.now()).then(r=>r.text()).then(eval)
+  javascript:fetch('https://raw.githubusercontent.com/BaoNamYz/YANZVNEDU/main/yanzvnedu.min.js?t='+Date.now()).then(r=>r.text()).then(eval)
 - Luu vao URL cua 1 Bookmark ten "YANZVNEDU" tren Chrome / Safari / Coc Coc Mobile.
 - Vao bai hoc tren https://thptduongdong.lms.vnedu.vn/ -> go "YANZVNEDU" vao thanh dia chi -> chon Bookmark do de bat menu!
 

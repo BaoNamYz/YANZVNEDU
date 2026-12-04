@@ -1,4 +1,4 @@
-/* YANZVNEDU v1.0.5 - VNPT vnEdu LMS Auto-Solver & Video Skip */
+/* YANZVNEDU v1.0.6 - VNPT vnEdu LMS Auto-Solver & Video Skip */
 (function() {
     const _w = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
     const _sym = Symbol.for('yanz.vnedu.core');
@@ -439,7 +439,7 @@
     const savedCfg = loadSavedConfig() || {};
 
     const vneduState = {
-        version: '1.0.5',
+        version: '1.0.6',
         isLiveOrigin,
         isTopFrame,
         isScormHost,
@@ -1230,8 +1230,11 @@
             : stem;
         const cleanOpts = cleanOptionList(spec.options || []);
 
-        // Tier 0: Exact ground truth captured from API / DAP_AN / Storyline
-        const gt = (qId && VNEDU.state.groundTruth.get(qId)) || (stem && VNEDU.state.groundTruth.get(normalizeKeyStr(stem)));
+        // Tier 0: Exact ground truth captured from API / DAP_AN / Storyline (matches both raw id & id_<index>)
+        const baseQId = qId ? qId.replace(/_\d+$/, '') : '';
+        const gt = (qId && VNEDU.state.groundTruth.get(qId)) ||
+            (baseQId && VNEDU.state.groundTruth.get(baseQId)) ||
+            (stem && VNEDU.state.groundTruth.get(normalizeKeyStr(stem)));
         if (gt !== undefined && gt !== null && gt !== '') {
             const resolved = (qType === 'single_choice' || qType === 'true_false')
                 ? resolveSingleOption(gt, cleanOpts)
@@ -1465,6 +1468,14 @@
                 if (cm.module_id) VNEDU.state.moduleId = String(cm.module_id);
                 if (cm.name) VNEDU.state.activeUnitTitle = String(cm.name);
                 if (d.hocLieu?.id) VNEDU.state.itemId = String(d.hocLieu.id);
+                if (d.hocLieu?.title && !VNEDU.state.activeUnitTitle) VNEDU.state.activeUnitTitle = String(d.hocLieu.title);
+                if (d.hocLieu?.path) {
+                    VNEDU.state.activeScormMeta = Object.assign({}, VNEDU.state.activeScormMeta || {}, {
+                        scormPath: String(d.hocLieu.path).replace(/^\/+/, ''),
+                        indexPath: String(d.hocLieu.index_path || 'index_lms.html'),
+                        scormVersion: String(d.hocLieu.version || VNEDU.state.activeScormMeta?.scormVersion || '2004 4th Edition')
+                    });
+                }
             }
 
             // 4. Native Video Lesson (module_id = 6)
@@ -1535,12 +1546,12 @@
                 if (d.courseId) VNEDU.state.courseId = String(d.courseId);
                 if (d.courseModuleId) VNEDU.state.courseModuleId = String(d.courseModuleId);
                 if (d.studentId) VNEDU.state.userId = String(d.studentId);
-                VNEDU.state.activeScormMeta = {
+                VNEDU.state.activeScormMeta = Object.assign({}, VNEDU.state.activeScormMeta || {}, {
                     type: 'scorm',
                     scormIdActive: String(d.scormIdActive || d.lessonScorm?.id || ''),
                     scormVersion: String(d.scormVersion || '2004 4th Edition'),
                     isPractice: /luyện tập|kiểm tra|bài tập|quiz|test/i.test(VNEDU.state.activeUnitTitle || '')
-                };
+                });
                 VNEDU.state.lastEngine = 'vnEdu SCORM (Module 5)';
                 VNEDU.events.emit('mediaUnitLoaded', VNEDU.state.activeScormMeta);
             }
@@ -2022,6 +2033,141 @@
         return '';
     }
 
+    async function dismissMobileStartOverlay() {
+        const overlay = document.querySelector('.mobile-start-overlay, #mobile-start-overlay, .cs-play-overlay, button.mobile-load-play');
+        if (!overlay) return false;
+        try {
+            const btn = overlay.querySelector('button, [role="button"], svg') || overlay;
+            btn.click?.();
+            overlay.click?.();
+            await VNEDU.delay(650);
+            return true;
+        } catch (e) { return false; }
+    }
+
+    /* Map Storyline Tier 0 clickModelIds & textInputs -> human-readable A/B/C/D, a:Đúng/Sai, and short answers */
+    function labelStorylinePlanAnswers(slideJson, plan) {
+        if (!slideJson || !plan) return '';
+        const coords = new Map();     // modelId -> { x, y }
+        const radioGroups = new Map(); // groupName -> [{ id, x, y }]
+        const idToGroup = new Map();
+
+        function walkMeta(o) {
+            if (!o || typeof o !== 'object') return;
+            if (Array.isArray(o)) { o.forEach(walkMeta); return; }
+            if (o.kind === 'stategroup' && o.id && (typeof o.xPos === 'number' || typeof o.yPos === 'number')) {
+                coords.set(String(o.id), { x: Number(o.xPos || 0), y: Number(o.yPos || 0) });
+            }
+            if (o.kind === 'vectorshape' && o.accType === 'radio' && o.id && o.radioGroup) {
+                idToGroup.set(String(o.id), String(o.radioGroup));
+            }
+            for (const v of Object.values(o)) walkMeta(v);
+        }
+        walkMeta(slideJson);
+
+        for (const [id, grp] of idToGroup.entries()) {
+            const c = coords.get(id) || { x: 0, y: 0 };
+            if (!radioGroups.has(grp)) radioGroups.set(grp, []);
+            const arr = radioGroups.get(grp);
+            if (!arr.some(item => item.id === id)) arr.push({ id, x: c.x, y: c.y });
+        }
+
+        const parts = [];
+        for (const mid of (plan.clickModelIds || [])) {
+            const grp = idToGroup.get(mid);
+            const peers = grp ? (radioGroups.get(grp) || []) : [];
+            if (peers.length === 2) {
+                const sorted = peers.slice().sort((a, b) => (a.x - b.x) || (a.y - b.y));
+                const isFirst = sorted[0].id === mid;
+                const grpLabel = /^[a-d]$/i.test(grp) ? `${grp.toLowerCase()}: ` : '';
+                parts.push(`${grpLabel}${isFirst ? 'Đúng' : 'Sai'}`);
+            } else if (peers.length >= 3) {
+                const sorted = peers.slice().sort((a, b) => (a.y - b.y) || (a.x - b.x));
+                const idx = sorted.findIndex(p => p.id === mid);
+                parts.push(idx >= 0 ? String.fromCharCode(65 + idx) : mid);
+            } else {
+                parts.push(mid);
+            }
+        }
+        for (const ti of (plan.textInputs || [])) {
+            const ans = ti.answer ?? shortAnswerKeyMap.get(ti.varName);
+            if (ans !== null && ans !== undefined && ans !== '') {
+                parts.push(String(ans));
+            }
+        }
+        return parts.join(' | ');
+    }
+
+    /* Top-frame CORS Tier 0 SCORM Answer Extractor (works on Chrome/Safari Mobile Bookmarklet with ZERO extension!) */
+    async function extractAllScormAnswersFromBaseUrl(baseUrl) {
+        if (!baseUrl) return null;
+        const cleanBase = baseUrl.endsWith('/') ? baseUrl : (baseUrl + '/');
+        const fetchFromBase = async (rel) => {
+            try {
+                const r = await VNEDU.net.requestExternal(cleanBase + rel, { method: 'GET', timeoutMs: 10000, credentials: 'omit' });
+                if (r?.ok && r.text) {
+                    const p = parseProvideJsText(r.text);
+                    if (p?.v) {
+                        captureStorylineData(p.k, p.v);
+                        return p.v;
+                    }
+                }
+            } catch (e) {}
+            return null;
+        };
+
+        const fData = await fetchFromBase('html5/data/js/frame.js');
+        const dData = await fetchFromBase('html5/data/js/data.js');
+        if (!fData && !dData) return null;
+
+        // Collect all slide links from frame.js
+        const slidesMeta = [];
+        (function walkLinks(arr) {
+            for (const x of (arr || [])) {
+                if (x.slideid && x.slideid.split('.').length >= 3) {
+                    const parts = x.slideid.split('.');
+                    slidesMeta.push({
+                        sceneId: parts[1],
+                        id: parts[2],
+                        title: String(x.displaytext || x.slidetitle || '').trim(),
+                        isSubmit: /nộp bài|kết quả|submit|result/i.test(String(x.displaytext || x.slidetitle || ''))
+                    });
+                }
+                if (Array.isArray(x.links)) walkLinks(x.links);
+            }
+        })(fData?.navData?.outline?.links || []);
+
+        // Load scoring slides first (usually last scene in data.js) to populate shortAnswerKeyMap for Phần III
+        const scenes = dData?.scenes || [];
+        const scoreIds = new Set();
+        if (scenes.length > 0) {
+            for (const sl of (scenes[scenes.length - 1]?.slides || [])) {
+                const sid = String(sl.id || sl.slideId || '').split('.').pop();
+                if (sid) scoreIds.add(sid);
+            }
+        }
+        for (const sid of scoreIds) {
+            if (!slideDataCache.has(sid)) await fetchFromBase(`html5/data/js/${sid}.js`);
+            else extractScoringAnswersFromSlide(slideDataCache.get(sid));
+        }
+
+        // Extract exact answers for every question slide in parallel (fast on mobile!)
+        const qSlides = slidesMeta.filter(s => !s.isSubmit && s.id);
+        const results = await Promise.all(qSlides.map(async (s) => {
+            const sj = slideDataCache.get(s.id) || await fetchFromBase(`html5/data/js/${s.id}.js`);
+            const plan = extractSlideTier0Plan(sj);
+            const label = plan ? labelStorylinePlanAnswers(sj, plan) : '';
+            return { title: s.title || s.id, slideId: s.id, label };
+        }));
+
+        const solvedList = results.filter(x => x.label);
+        return {
+            baseUrl: cleanBase,
+            storyUrl: cleanBase + 'story.html',
+            slides: solvedList
+        };
+    }
+
     function clickStorylineModel(modelId) {
         // 1. Primary: Storyline AccRadio / AccCheckbox / AccButton (#acc-<modelId>)
         // Directly triggers Storyline's React onClick, visual selected dot, AND _player variable triggers!
@@ -2154,6 +2300,7 @@
     }
 
     async function solveCurrentStorylineSlide() {
+        await dismissMobileStartOverlay();
         const slideId = getActiveStorylineSlideId();
         if (!slideId) return { solved: false, reason: 'no_slide' };
 
@@ -2216,13 +2363,101 @@
         return { solved: false, reason: 'theory_or_submit_slide' };
     }
 
-    /* 4B. AUTO-ADVANCE TO NEXT QUESTION SLIDE (leaf MỤC LỤC treeitem or #next button) */
+    /* 4B. AUTO-ADVANCE TO NEXT QUESTION SLIDE (desktop MỤC LỤC + mobile hamburger -> #outline-link -> .cs-listitem + visible #next) */
+    function fireStorylineTap(el) {
+        if (!el) return false;
+        try {
+            const r = el.getBoundingClientRect();
+            const cx = (r.width > 0 ? r.left + r.width / 2 : 40);
+            const cy = (r.height > 0 ? r.top + r.height / 2 : 40);
+            const opts = { bubbles: true, cancelable: true, clientX: cx, clientY: cy, view: win, button: 0, buttons: 1 };
+            try {
+                if (typeof Touch === 'function' && typeof TouchEvent === 'function') {
+                    const t = new Touch({ identifier: Date.now() % 10000, target: el, clientX: cx, clientY: cy });
+                    el.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, cancelable: true, touches: [t], targetTouches: [t], changedTouches: [t] }));
+                    el.dispatchEvent(new TouchEvent('touchend', { bubbles: true, cancelable: true, touches: [], targetTouches: [], changedTouches: [t] }));
+                }
+            } catch (e) {}
+            el.dispatchEvent(new PointerEvent('pointerdown', opts));
+            el.dispatchEvent(new MouseEvent('mousedown', opts));
+            el.dispatchEvent(new PointerEvent('pointerup', { ...opts, buttons: 0 }));
+            el.dispatchEvent(new MouseEvent('mouseup', { ...opts, buttons: 0 }));
+            el.click?.();
+            return true;
+        } catch (e) {
+            try { el.click?.(); return true; } catch (err) { return false; }
+        }
+    }
+
+    function hydrateSubmitItemDataRef(el) {
+        if (!el || el.getAttribute?.('data-ref')) return;
+        try {
+            const scenes = mainData?.scenes || [];
+            const submitScenes = outlineSlides.filter(x => x.isSubmit).map(x => x.sceneId);
+            const sc = scenes.find(s => submitScenes.includes(s.id)) || scenes[scenes.length - 1];
+            const firstSlide = sc?.slides?.[0];
+            const sid = String(firstSlide?.id || firstSlide?.slideId || '').split('.').pop();
+            if (sc?.id && sid) {
+                el.setAttribute('data-ref', `_player.${sc.id}.${sid}`);
+            }
+        } catch (e) {}
+    }
+
     function getLeafOutlineItems() {
-        return Array.from(document.querySelectorAll('li[role="treeitem"]')).filter(li => {
-            if (li.querySelector('li[role="treeitem"]')) return false; // skip collapsible parent section <li>
-            const t = String(li.querySelector('.cs-listitem')?.innerText || li.innerText || li.textContent || '').split('\n')[0].trim();
-            return !!t && !/^phần\s+[ivx]+/i.test(t);
+        const seen = new Set();
+        const out = [];
+        const addIfLeaf = (li) => {
+            if (!li || seen.has(li)) return;
+            if (li.querySelector('li')) return;
+            const el = li.querySelector('.cs-listitem') || li;
+            const t = String(el.getAttribute?.('data-slide-title') || el.innerText || el.textContent || li.textContent || '').split('\n')[0].trim();
+            if (!t || /^phần\s+[ivx]+/i.test(t)) return;
+            seen.add(li);
+            out.push(li);
+        };
+        // 1. Desktop Storyline treeitems
+        document.querySelectorAll('li[role="treeitem"]').forEach(addIfLeaf);
+        // 2. Mobile Storyline outline items (<li><div class="cs-listitem" data-ref="..."> without role="treeitem"!)
+        document.querySelectorAll('.cs-listitem').forEach(div => addIfLeaf(div.closest('li') || div));
+        return out;
+    }
+
+    async function ensureOutlineItemsMounted() {
+        let items = getLeafOutlineItems();
+        const firstVisible = items.some(li => {
+            const el = li.querySelector('.cs-listitem') || li;
+            return el.getBoundingClientRect().width > 0;
         });
+        if (items.length > 0 && firstVisible) return { items, openedDrawer: false };
+
+        // Mobile Storyline: tap visible hamburger -> tap #outline-link ("MỤC LỤC") to expose clickable items
+        const burger = Array.from(document.querySelectorAll('button.hamburger, button[aria-label*="thanh bên" i], button[aria-label*="menu" i]'))
+            .find(b => b.getBoundingClientRect().width > 0) ||
+            document.querySelector('button.hamburger, button[aria-label*="thanh bên" i]');
+        if (burger) {
+            fireStorylineTap(burger);
+            await VNEDU.delay(350);
+            const outlineTab = document.getElementById('outline-link') ||
+                Array.from(document.querySelectorAll('button.tab, [role="tab"]')).find(b => /mục lục|menu|outline/i.test(String(b.textContent || b.getAttribute('aria-label') || '')));
+            if (outlineTab) {
+                fireStorylineTap(outlineTab);
+                await VNEDU.delay(350);
+            }
+            for (let w = 0; w < 6; w++) {
+                items = getLeafOutlineItems();
+                if (items.length > 0) break;
+                await VNEDU.delay(80);
+            }
+            return { items, openedDrawer: true };
+        }
+        return { items, openedDrawer: false };
+    }
+
+    function closeMobileDrawerIfOpen() {
+        try {
+            const burger = document.querySelector('button.hamburger[aria-expanded="true"], button.hamburger.is-active, button.hamburger.open');
+            if (burger && burger.getBoundingClientRect().width > 0) fireStorylineTap(burger);
+        } catch (e) {}
     }
 
     function findActiveOutlineIndex(leafItems) {
@@ -2235,22 +2470,32 @@
             !!li.querySelector('.cs-selected, .selected, [aria-selected="true"], [aria-current="page"]')
         );
         if (idx >= 0) return idx;
-        // 2. Match via outlineSlides title from frame.js
+        // 2. Match via mobile Storyline data-ref="_player.<scene>.<slideId>"
+        if (curSid) {
+            idx = leafItems.findIndex(li => {
+                const ref = String(li.querySelector('[data-ref]')?.getAttribute('data-ref') || li.getAttribute('data-ref') || '');
+                return ref.endsWith('.' + curSid);
+            });
+            if (idx >= 0) return idx;
+        }
+        // 3. Match via outlineSlides title from frame.js
         if (curSid && outlineSlides.length > 0) {
             const matchMeta = outlineSlides.find(x => x.id === curSid);
             if (matchMeta?.title) {
                 idx = leafItems.findIndex(li => {
-                    const t = String(li.querySelector('.cs-listitem')?.innerText || li.innerText || '').split('\n')[0].trim();
+                    const el = li.querySelector('.cs-listitem') || li;
+                    const t = String(el.getAttribute?.('data-slide-title') || el.innerText || el.textContent || '').split('\n')[0].trim();
                     return t === matchMeta.title;
                 });
                 if (idx >= 0) return idx;
             }
         }
-        // 3. Match via #slide-label ("slide: Câu 1")
+        // 4. Match via #slide-label ("slide: Câu 1")
         const lbl = String(document.getElementById('slide-label')?.textContent || '').replace(/^slide:\s*/i, '').trim();
         if (lbl) {
             idx = leafItems.findIndex(li => {
-                const t = String(li.querySelector('.cs-listitem')?.innerText || li.innerText || '').split('\n')[0].trim();
+                const el = li.querySelector('.cs-listitem') || li;
+                const t = String(el.getAttribute?.('data-slide-title') || el.innerText || el.textContent || '').split('\n')[0].trim();
                 return t === lbl;
             });
             if (idx >= 0) return idx;
@@ -2287,16 +2532,23 @@
     }
 
     async function advanceToNextStorylineSlide(allowAutoSubmit = false) {
-        const leafItems = getLeafOutlineItems();
+        await dismissMobileStartOverlay();
+        const { items: leafItems, openedDrawer } = await ensureOutlineItemsMounted();
         if (leafItems.length > 0) {
             const curIdx = findActiveOutlineIndex(leafItems);
             const nextIdx = curIdx >= 0 ? curIdx + 1 : 0;
             if (nextIdx >= 0 && nextIdx < leafItems.length) {
                 const li = leafItems[nextIdx];
-                const txt = String(li.querySelector('.cs-listitem')?.innerText || li.innerText || li.textContent || '').split('\n')[0].trim();
+                const el = li.querySelector('.cs-listitem') || li;
+                const txt = String(el.getAttribute?.('data-slide-title') || el.innerText || el.textContent || li.textContent || '').split('\n')[0].trim();
                 const isSub = /nộp bài|submit|kết quả/i.test(txt);
                 const clickTarget = li.querySelector('.cs-listitem, .list-item-link, a, button') || li;
-                clickTarget.click();
+                if (isSub) {
+                    if (!mainData) await ensureScoringSlidesLoaded();
+                    hydrateSubmitItemDataRef(clickTarget);
+                }
+                fireStorylineTap(clickTarget);
+                if (openedDrawer) VNEDU.timers.setTimeout(closeMobileDrawerIfOpen, 260);
                 VNEDU.appendLog(`[SCORM Auto-Next] Chuyển sang: ${txt}`);
                 if (isSub && allowAutoSubmit && VNEDU.features.autoSubmit) {
                     await VNEDU.delay(850);
@@ -2304,11 +2556,12 @@
                 }
                 return { advanced: true, target: txt, isSubmit: isSub };
             }
+            if (openedDrawer) closeMobileDrawerIfOpen();
             return { advanced: false, reason: 'end_of_outline' };
         }
         const nextBtn = document.getElementById('next');
-        if (nextBtn && !nextBtn.disabled && nextBtn.getAttribute('aria-disabled') !== 'true') {
-            nextBtn.click();
+        if (nextBtn && nextBtn.offsetParent !== null && !nextBtn.disabled && nextBtn.getAttribute('aria-disabled') !== 'true') {
+            fireStorylineTap(nextBtn);
             VNEDU.appendLog('[SCORM Auto-Next] Bấm nút #next sang slide kế tiếp.');
             return { advanced: true, target: '#next', isSubmit: false };
         }
@@ -2408,21 +2661,29 @@
         isAutoRunningScorm = true;
         let solvedSlides = 0;
         try {
+            await dismissMobileStartOverlay();
             await ensureScoringSlidesLoaded();
-            const outlineItems = getLeafOutlineItems();
-            let submitItem = null;
+            const firstMount = await ensureOutlineItemsMounted();
+            const outlineCount = firstMount.items.length;
+            let submitTitle = '';
 
-            if (outlineItems.length > 0) {
-                for (const item of outlineItems) {
-                    const txt = String(item.querySelector('.cs-listitem')?.innerText || item.innerText || item.textContent || '').split('\n')[0].trim();
+            if (outlineCount > 0) {
+                for (let idx = 0; idx < outlineCount; idx++) {
+                    // On mobile Storyline, clicking an outline item collapses/unmounts the drawer — re-mount cleanly each step!
+                    const { items, openedDrawer } = await ensureOutlineItemsMounted();
+                    const item = items[idx];
+                    if (!item) continue;
+                    const el = item.querySelector('.cs-listitem') || item;
+                    const txt = String(el.innerText || el.textContent || item.textContent || '').split('\n')[0].trim();
                     if (!txt) continue;
                     if (/nộp bài|submit|kết quả/i.test(txt)) {
-                        submitItem = item;
+                        submitTitle = txt;
                         continue;
                     }
                     const prevId = getActiveStorylineSlideId();
                     const clickTarget = item.querySelector('.cs-listitem, .list-item-link, a, button') || item;
-                    clickTarget.click();
+                    fireStorylineTap(clickTarget);
+                    if (openedDrawer) VNEDU.timers.setTimeout(closeMobileDrawerIfOpen, 220);
                     // Wait for slide transition to mount
                     for (let w = 0; w < 15; w++) {
                         await VNEDU.delay(120);
@@ -2434,12 +2695,28 @@
                     if (res.solved) solvedSlides++;
                 }
 
-                if (autoSubmit && submitItem) {
-                    const clickTarget = submitItem.querySelector('.cs-listitem, .list-item-link, a, button') || submitItem;
-                    clickTarget.click();
-                    await VNEDU.delay(850);
-                    await clickStorylineSubmitButtonOnCurrentSlide();
-                    await VNEDU.delay(700);
+                if (autoSubmit && submitTitle) {
+                    await VNEDU.delay(320);
+                    const { items, openedDrawer } = await ensureOutlineItemsMounted();
+                    const submitItem = items.find(li => {
+                        const el = li.querySelector('.cs-listitem') || li;
+                        return /nộp bài|submit|kết quả/i.test(String(el.getAttribute?.('data-slide-title') || el.innerText || el.textContent || ''));
+                    });
+                    if (submitItem) {
+                        const prevId = getActiveStorylineSlideId();
+                        const clickTarget = submitItem.querySelector('.cs-listitem, .list-item-link, a, button') || submitItem;
+                        hydrateSubmitItemDataRef(clickTarget);
+                        fireStorylineTap(clickTarget);
+                        if (openedDrawer) VNEDU.timers.setTimeout(closeMobileDrawerIfOpen, 220);
+                        for (let w = 0; w < 15; w++) {
+                            await VNEDU.delay(120);
+                            const nowId = getActiveStorylineSlideId();
+                            if (nowId && nowId !== prevId) break;
+                        }
+                        await VNEDU.delay(550);
+                        await clickStorylineSubmitButtonOnCurrentSlide();
+                        await VNEDU.delay(700);
+                    }
                 }
             } else {
                 // Linear #next walk fallback
@@ -2448,7 +2725,7 @@
                     const res = await solveCurrentStorylineSlide();
                     if (res.solved) solvedSlides++;
                     const nextBtn = document.getElementById('next');
-                    if (!nextBtn || nextBtn.disabled || nextBtn.getAttribute('aria-disabled') === 'true') break;
+                    if (!nextBtn || nextBtn.offsetParent === null || nextBtn.disabled || nextBtn.getAttribute('aria-disabled') === 'true') break;
                     nextBtn.click();
                     await VNEDU.delay(700);
                     if (getActiveStorylineSlideId() === prevId) break;
@@ -2512,7 +2789,7 @@
                 if (d.cmd === 'complete_100') {
                     try { win.top.postMessage({ type: 'VNEDU_SCORM_ACK', cmd: d.cmd }, '*'); } catch (e) {}
                     completeScorm100(d.scoreRaw ?? 100);
-                } else if (getActiveStorylineSlideId() || document.querySelector('[role="treeitem"], #slide-window')) {
+                } else if (getActiveStorylineSlideId() || document.querySelector('[role="treeitem"], #slide-window, button.hamburger, .mobile-start-overlay')) {
                     try { win.top.postMessage({ type: 'VNEDU_SCORM_ACK', cmd: d.cmd }, '*'); } catch (e) {}
                     if (d.cmd === 'solve_current') {
                         const res = await solveCurrentStorylineSlide();
@@ -2522,6 +2799,8 @@
                         }
                     } else if (d.cmd === 'solve_all') {
                         runFullScormAutoSolve(!!d.autoSubmit);
+                    } else if (d.cmd === 'next_slide') {
+                        await advanceToNextStorylineSlide(!!VNEDU.features.autoSubmit);
                     }
                 }
             } else if (d.type === 'VNEDU_SYNC_CONFIG' && d.config) {
@@ -2550,7 +2829,11 @@
         captureStorylineData,
         extractScoringAnswersFromSlide,
         extractSlideTier0Plan,
+        labelStorylinePlanAnswers,
+        extractAllScormAnswersFromBaseUrl,
         ensureScoringSlidesLoaded,
+        ensureOutlineItemsMounted,
+        dismissMobileStartOverlay,
         getShortAnswerKeyMap: () => shortAnswerKeyMap,
         getSlideDataCache: () => slideDataCache,
         solveCurrentStorylineSlide,
@@ -2998,8 +3281,10 @@
                     ({ courseId, courseModuleId, itemId } = resolveContextIds());
                 }
             }
-            // 2. Fetch exact unit details via getNhiemVuStudyInformation
-            if (courseModuleId && (!VNEDU.state.moduleId || !VNEDU.state.itemId)) {
+            // 2. Fetch exact unit details via getNhiemVuStudyInformation (also populates hocLieu.path for Mobile CORS SCORM!)
+            const needInfo = !VNEDU.state.moduleId || !VNEDU.state.itemId ||
+                ((VNEDU.state.moduleId === '5' || !!document.querySelector('iframe[src*="lessonScormPlayer"], iframe[src*="edu-lms"]')) && !VNEDU.state.activeScormMeta?.scormPath);
+            if (courseModuleId && needInfo) {
                 const info = await VNEDU.net.callVneduApi('/service/study/getNhiemVuStudyInformation', { nhiemVuId: courseModuleId });
                 const d = info?.data?.data || info?.data;
                 if (d?.courseModule) {
@@ -3007,6 +3292,14 @@
                     VNEDU.state.courseModuleId = String(d.courseModule.id || courseModuleId);
                     VNEDU.state.moduleId = String(d.courseModule.module_id || '');
                     if (d.hocLieu?.id) VNEDU.state.itemId = String(d.hocLieu.id);
+                    if (d.hocLieu?.title) VNEDU.state.activeUnitTitle = String(d.hocLieu.title);
+                    if (d.hocLieu?.path) {
+                        VNEDU.state.activeScormMeta = Object.assign({}, VNEDU.state.activeScormMeta || {}, {
+                            scormPath: String(d.hocLieu.path).replace(/^\/+/, ''),
+                            indexPath: String(d.hocLieu.index_path || 'index_lms.html'),
+                            scormVersion: String(d.hocLieu.version || VNEDU.state.activeScormMeta?.scormVersion || '2004 4th Edition')
+                        });
+                    }
                     ({ courseId, courseModuleId, itemId } = resolveContextIds());
                 }
             }
@@ -3019,10 +3312,10 @@
                 const sd = sc?.data?.data;
                 if (sd?.scormIdActive) {
                     if (sd.studentId) VNEDU.state.userId = String(sd.studentId);
-                    VNEDU.state.activeScormMeta = {
+                    VNEDU.state.activeScormMeta = Object.assign({}, VNEDU.state.activeScormMeta || {}, {
                         scormIdActive: String(sd.scormIdActive),
                         scormVersion: String(sd.scormVersion || '2004 4th Edition')
-                    };
+                    });
                 }
             } else if (mod === '6' && itemId && courseId && courseModuleId && !VNEDU.state.activeVideoMeta?.lessonVideoId) {
                 const vs = await VNEDU.net.callVneduApi('/module/lms/service/lessonVideo/study', {
@@ -3057,26 +3350,35 @@
         return false;
     }
 
-    /* ================= 5. SIDEBAR AUTO-NEXT INCOMPLETE UNIT (VaoHoc.js) ================= */
+    /* ================= 5. SIDEBAR AUTO-NEXT INCOMPLETE UNIT (VaoHoc.js + Mobile Top-bar Fallback) ================= */
     function clickNextIncompleteCourseUnit() {
         const unitBtns = Array.from(document.querySelectorAll('button[id^="hocLieu-"]'));
-        if (unitBtns.length === 0) return false;
-        const curIdx = unitBtns.findIndex(b =>
-            b.className.includes('bg-xanh') ||
-            b.className.includes('active') ||
-            (VNEDU.state.itemId && b.id === `hocLieu-${VNEDU.state.itemId}`) ||
-            (VNEDU.state.courseModuleId && b.id.includes(VNEDU.state.courseModuleId))
-        );
-        for (let i = Math.max(0, curIdx + 1); i < unitBtns.length; i++) {
-            const btn = unitBtns[i];
-            const txt = String(btn.innerText || '').toLowerCase();
-            // Skip already-100% green checkmark units (exact vnEdu VaoHocHocLieuSideBar selector!)
-            const hasDoneIcon = !!btn.querySelector('img[alt="checkbox-circle-select"], img[src*="checkbox-circle-select"], svg.text-green-500, .text-check-ok, [class*="complete"]');
-            if (!hasDoneIcon && !txt.includes('100%')) {
-                btn.click();
-                VNEDU.toast(`➡️ Chuyển bài tiếp: ${txt.split('\n')[0].slice(0, 40)}`, 1600);
-                return true;
+        if (unitBtns.length > 0) {
+            const curIdx = unitBtns.findIndex(b =>
+                b.className.includes('bg-xanh') ||
+                b.className.includes('active') ||
+                (VNEDU.state.itemId && b.id === `hocLieu-${VNEDU.state.itemId}`) ||
+                (VNEDU.state.courseModuleId && b.id.includes(VNEDU.state.courseModuleId))
+            );
+            for (let i = Math.max(0, curIdx + 1); i < unitBtns.length; i++) {
+                const btn = unitBtns[i];
+                const txt = String(btn.innerText || btn.textContent || '').toLowerCase();
+                const hasDoneIcon = !!btn.querySelector('img[alt="checkbox-circle-select"], img[src*="checkbox-circle-select"], svg.text-green-500, .text-check-ok, [class*="complete"]');
+                if (!hasDoneIcon && !txt.includes('100%')) {
+                    btn.click();
+                    VNEDU.toast(`➡️ Chuyển bài tiếp: ${txt.split('\n')[0].slice(0, 40)}`, 1600);
+                    return true;
+                }
             }
+        }
+        // Mobile fallback when left sidebar is collapsed: click vnEdu top-bar "Tiếp theo" button
+        const topNext = Array.from(document.querySelectorAll('button, a')).find(b =>
+            !b.disabled && /^tiếp theo$/i.test(String(b.innerText || b.textContent || '').trim())
+        );
+        if (topNext) {
+            topNext.click();
+            VNEDU.toast('➡️ Chuyển sang mục học tiếp theo!', 1500);
+            return true;
         }
         return false;
     }
@@ -3150,10 +3452,19 @@
     }
 
     /* 1. EXTRACT QUESTION SPEC FROM RAW PACKET + LIVE VUE 3 DOM (LOSSLESS MATHJAX LATEX + IMAGES!) */
+    function getAttachOptionButtons(wrapper) {
+        return Array.from(wrapper.querySelectorAll('button')).filter(b => {
+            const cls = String(b.className || '');
+            const t = String(b.innerText || b.textContent || '').trim();
+            return (/^[A-H]$/i.test(t)) && (cls.includes('w-[42px]') || cls.includes('rounded-full') || cls.includes('uppercase'));
+        });
+    }
+
     function extractQuestionSpecFromWrapper(wrapper) {
         if (!wrapper) return null;
         const qId = String(wrapper.id || '').replace(/^question-/, '').trim();
-        const rawQ = qId ? VNEDU.state.examQuestions.get(qId) : null;
+        const baseQId = qId.replace(/_\d+$/, '');
+        const rawQ = (qId && VNEDU.state.examQuestions.get(qId)) || (baseQId && VNEDU.state.examQuestions.get(baseQId)) || null;
 
         // Shared passage/context for grouped CTGDPT 2018 questions (#question-group-...)
         const groupEl = wrapper.querySelector('[id^="question-group-"]');
@@ -3183,6 +3494,7 @@
         const missingInputs = Array.from(wrapper.querySelectorAll(`.value_${qId}, select[id^="value_"], input[id^="value_"]`));
         const freeTextarea = wrapper.querySelector('textarea');
         const ckEditable = wrapper.querySelector('.ck-editor__editable, .cke');
+        const attachBtns = getAttachOptionButtons(wrapper);
 
         if (!qType) {
             if (tableEl) qType = 'table';
@@ -3191,6 +3503,7 @@
             else if (missingInputs.length > 0) qType = 'select_missing_word';
             else if (checkboxes.length >= 2) qType = 'multiple_choice';
             else if (radios.length >= 2) qType = 'single_choice';
+            else if (attachBtns.length >= 2) qType = attachBtns.some(b => String(b.className || '').includes('rounded-[2px]')) ? 'multiple_choice' : 'single_choice';
             else if (ckEditable) qType = 'essay';
             else if (freeTextarea) qType = 'free_text';
             else qType = 'single_choice';
@@ -3231,10 +3544,14 @@
                 spec.imageUrls = [...imgUrls];
             } else {
                 const inputs = qType === 'multiple_choice' ? checkboxes : radios;
-                spec.options = inputs.map(inp => {
-                    const lbl = inp.closest('label') || wrapper.querySelector(`label[for="${inp.id}"]`) || inp.parentElement;
-                    return VNEDU.solver.domElementToCleanMathText(lbl);
-                });
+                if (inputs.length > 0) {
+                    spec.options = inputs.map(inp => {
+                        const lbl = inp.closest('label') || wrapper.querySelector(`label[for="${inp.id}"]`) || inp.parentElement;
+                        return VNEDU.solver.domElementToCleanMathText(lbl);
+                    });
+                } else if (attachBtns.length > 0) {
+                    spec.options = attachBtns.map(b => String(b.innerText || b.textContent || '').trim().toUpperCase());
+                }
             }
         } else if (qType === 'table') {
             if (rawQ?.answers?.cols && rawQ?.answers?.rows) {
@@ -3298,6 +3615,14 @@
                     const res = VNEDU.solver.resolveSingleOption(meta.answer, spec.options);
                     targetIdx = res.index;
                 }
+                if (radios.length === 0) {
+                    // QuestionDisplayAttach circle letter buttons (A/B/C/D)
+                    const aBtns = getAttachOptionButtons(w);
+                    const btn = aBtns[targetIdx];
+                    if (!btn || btn.disabled) return false;
+                    if (!String(btn.className || '').includes('bg-xanh')) btn.click();
+                    return true;
+                }
                 const isZeroBased = radios.some(r => String(r.value) === '0');
                 const target = (isZeroBased ? radios.find(r => Number(r.value) === targetIdx) : null) || radios[targetIdx];
                 if (!target || target.disabled) return false;
@@ -3319,6 +3644,15 @@
                 const boxes = Array.from(w.querySelectorAll(`input[type="checkbox"][name="question-${qId}-ans"], input[type="checkbox"]`));
                 const wanted = new Set(Array.isArray(meta.indices) ? meta.indices.map(Number) : []);
                 if (wanted.size === 0) return false;
+                if (boxes.length === 0) {
+                    const aBtns = getAttachOptionButtons(w);
+                    if (aBtns.length === 0) return false;
+                    aBtns.forEach((btn, idx) => {
+                        const isSel = String(btn.className || '').includes('bg-xanh');
+                        if (wanted.has(idx) !== isSel) btn.click();
+                    });
+                    return true;
+                }
                 const isZeroBased = boxes.some(b => String(b.value) === '0');
                 let changed = 0;
                 boxes.forEach((cb, idx) => {
@@ -3484,11 +3818,36 @@
         return solved;
     }
 
-    /* 3B. AUTO-ADVANCE TO NEXT QUESTION OR NEXT EXAM PAGE */
+    /* 3B. AUTO-ADVANCE TO NEXT QUESTION OR NEXT EXAM PAGE (Paginate.js <img alt="next"> + QuestionDoQuizBox + scroll) */
+    function isWrapperAnsweredInDom(w) {
+        if (!w) return false;
+        if (filledQuestionIds.has(w.id)) return true;
+        if (w.querySelector('input[type="radio"]:checked, input[type="checkbox"]:checked')) return true;
+        const ta = w.querySelector('textarea, input[type="text"]');
+        if (ta && String(ta.value || '').trim().length > 0) return true;
+        return false;
+    }
+
     function findNextExamButton() {
-        const btns = Array.from(document.querySelectorAll('button, a[role="button"]'));
+        const btns = Array.from(document.querySelectorAll('button, a[role="button"]')).filter(b =>
+            !b.disabled && b.getAttribute('aria-disabled') !== 'true' && !b.closest('#yanzvnedu-menu, #yanzvnedu-hud')
+        );
+        // 1. Exact vnEdu Paginate.js next-page button: <button><img alt="next" ...></button>
+        const imgNext = btns.find(b => !!b.querySelector('img[alt="next" i], img[src*="next" i], svg[data-icon*="right" i]'));
+        if (imgNext) return imgNext;
+        // 2. Exact vnEdu Paginate.js numbered page pills: active page has border-xanh + text-xanh -> click next numeric page button
+        const activePageBtn = btns.find(b => {
+            const c = String(b.className || '');
+            return c.includes('border-xanh') && c.includes('text-xanh') && /^\d+$/.test(String(b.innerText || b.textContent || '').trim());
+        });
+        if (activePageBtn) {
+            const nextNum = String(Number(String(activePageBtn.innerText || activePageBtn.textContent).trim()) + 1);
+            const sibs = Array.from(activePageBtn.parentElement?.querySelectorAll('button') || []);
+            const nextPill = sibs.find(b => !b.disabled && String(b.innerText || b.textContent || '').trim() === nextNum);
+            if (nextPill) return nextPill;
+        }
+        // 3. Explicit text/aria buttons ("Câu tiếp theo", "Trang sau", "Next", etc.)
         return btns.find(b => {
-            if (b.disabled || b.getAttribute('aria-disabled') === 'true') return false;
             const txt = String(b.innerText || b.textContent || '').trim();
             const aria = String(b.getAttribute('aria-label') || b.getAttribute('title') || '').trim();
             return /^(câu tiếp( theo)?|câu sau|trang sau|trang tiếp( theo)?|tiếp theo|tiếp tục|next)$/i.test(txt) ||
@@ -3496,11 +3855,18 @@
         }) || null;
     }
 
+    function findNextUnansweredQuizBox() {
+        const boxes = Array.from(document.querySelectorAll('button.aspect-square.cursor-pointer, button[class*="aspect-square"][class*="border-back1"]')).filter(b =>
+            !b.disabled && !b.closest('#yanzvnedu-menu, #yanzvnedu-hud') && !String(b.className || '').includes('bg-xanh')
+        );
+        return boxes[0] || null;
+    }
+
     function advanceToNextExamQuestion(currentWrapper = null) {
         const wrappers = Array.from(document.querySelectorAll('.question-wrapper[id^="question-"]'));
         if (wrappers.length > 1) {
             const curIdx = currentWrapper ? wrappers.indexOf(currentWrapper) : -1;
-            const nextUnfilled = wrappers.find((w, idx) => idx > curIdx && !filledQuestionIds.has(w.id));
+            const nextUnfilled = wrappers.find((w, idx) => idx > curIdx && !isWrapperAnsweredInDom(w));
             if (nextUnfilled) {
                 try { nextUnfilled.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
                 return { advanced: true, mode: 'scroll', id: nextUnfilled.id };
@@ -3509,10 +3875,79 @@
         const nextBtn = findNextExamButton();
         if (nextBtn) {
             nextBtn.click();
-            VNEDU.appendLog(`[Exam Auto-Next] Bấm nút "${String(nextBtn.innerText || 'Next').trim()}" qua câu/trang tiếp.`);
-            return { advanced: true, mode: 'button', text: String(nextBtn.innerText || '').trim() };
+            const lbl = String(nextBtn.innerText || nextBtn.querySelector('img')?.alt || 'Next').trim();
+            VNEDU.appendLog(`[Exam Auto-Next] Bấm nút "${lbl}" qua câu/trang tiếp.`);
+            return { advanced: true, mode: 'button', text: lbl };
+        }
+        const nextBox = findNextUnansweredQuizBox();
+        if (nextBox) {
+            nextBox.click();
+            const lbl = String(nextBox.innerText || nextBox.textContent || '').trim();
+            VNEDU.appendLog(`[Exam Auto-Next] Nhảy sang câu chưa làm #${lbl} qua Bảng câu hỏi.`);
+            return { advanced: true, mode: 'quizbox', text: lbl };
         }
         return { advanced: false };
+    }
+
+    async function solveScormFromTopFrameFallback(forceAll = false) {
+        await VNEDU.media?.hydrateUnitMetaIfMissing?.();
+        const scormPath = VNEDU.state.activeScormMeta?.scormPath || '';
+        let sheet = null;
+        if (scormPath && VNEDU.scorm?.extractAllScormAnswersFromBaseUrl) {
+            const baseUrl = /^https?:\/\//i.test(scormPath)
+                ? scormPath
+                : `https://edu-lms.lms.vnedu.vn/objectstorage4-lms-school/${scormPath}/`;
+            sheet = await VNEDU.scorm.extractAllScormAnswersFromBaseUrl(baseUrl);
+            if (sheet && sheet.slides?.length > 0) {
+                VNEDU.state.scormSheet = { ...sheet, activeIndex: 0 };
+                VNEDU.events.emit('scormAnswerSheet', VNEDU.state.scormSheet);
+                VNEDU.appendLog(`[Mobile SCORM 100%] Đã trích xuất ${sheet.slides.length} đáp án gốc: ` + sheet.slides.map(s => `${s.title}: ${s.label}`).join(' | '));
+            }
+        }
+        if (forceAll) {
+            await VNEDU.media?.skipScormModule5?.(100);
+            if (VNEDU.features.autoNextLesson) {
+                await VNEDU.delay(1100);
+                VNEDU.media?.clickNextIncompleteCourseUnit?.();
+            }
+        } else if (!sheet || !sheet.slides?.length) {
+            await VNEDU.media?.skipScormModule5?.(100);
+        } else {
+            VNEDU.toast(`📱 Đã hiện bảng ${sheet.slides.length} đáp án chuẩn 100%! Bấm "Giải toàn bộ" để chấm 100% ngay.`, 2800);
+        }
+        return sheet;
+    }
+
+    async function advanceCurrentQuestion() {
+        const wrappers = Array.from(document.querySelectorAll('.question-wrapper[id^="question-"]'));
+        if (wrappers.length > 0) {
+            const adv = advanceToNextExamQuestion();
+            if (adv.advanced) {
+                VNEDU.toast(`⏭️ Đã chuyển sang câu/trang tiếp (${adv.text || adv.id || adv.mode})`, 1400);
+                return true;
+            }
+            VNEDU.toast('ℹ️ Đã đến câu/trang cuối cùng.', 1600);
+            return false;
+        }
+        const scormIframe = document.querySelector('iframe[src*="lessonScormPlayer"], iframe[src*="scorm-player"], iframe[src*="edu-lms"]');
+        if (scormIframe) {
+            let acked = false;
+            const onAck = (ev) => { if (ev.data?.type === 'VNEDU_SCORM_ACK') acked = true; };
+            win.addEventListener('message', onAck);
+            VNEDU.media?.broadcastToIframes?.({ type: 'VNEDU_SCORM_CMD', cmd: 'next_slide', autoSubmit: !!VNEDU.features.autoSubmit });
+            await VNEDU.delay(650);
+            win.removeEventListener('message', onAck);
+            if (acked) return true;
+            // Mobile Bookmarklet fallback: advance answer sheet index or move to next lesson unit
+            const sh = VNEDU.state.scormSheet;
+            if (sh && Array.isArray(sh.slides) && sh.slides.length > 0 && (sh.activeIndex ?? 0) < sh.slides.length - 1) {
+                sh.activeIndex = (sh.activeIndex ?? 0) + 1;
+                VNEDU.events.emit('scormAnswerSheet', sh);
+                return true;
+            }
+            return VNEDU.media?.clickNextIncompleteCourseUnit?.() || false;
+        }
+        return VNEDU.media?.clickNextIncompleteCourseUnit?.() || false;
     }
 
     /* 4. SOLVE ONE OR ALL QUESTIONS ON ACTIVE PAGE */
@@ -3544,11 +3979,10 @@
                 VNEDU.toast(forceAll ? '🚀 Đã gửi lệnh giải toàn bộ bài SCORM (Tier 0 100%)!' : '⚡ Đã gửi lệnh giải slide SCORM hiện tại!', 1800);
                 await VNEDU.delay(850);
                 win.removeEventListener('message', onScormAck);
-                // Mobile Bookmarklet fallback: cross-origin SCORM iframe can't receive bookmarklet injection -> complete SCORM 100% directly!
+                // Mobile Bookmarklet fallback: cross-origin SCORM iframe can't run bookmarklet -> extract ALL Tier 0 answers over CORS + grade 100%!
                 if (lastScormAckAt < cmdSentAt && VNEDU.isLiveOrigin) {
-                    VNEDU.appendLog('[Mobile Bookmarklet] Không thấy Extension trong iframe SCORM -> tự hoàn thành SCORM 100% qua LMS.');
-                    await VNEDU.media?.hydrateUnitMetaIfMissing?.();
-                    await VNEDU.media?.skipScormModule5?.(100);
+                    VNEDU.appendLog('[Mobile Bookmarklet] Không thấy Extension trong iframe SCORM -> lấy bảng đáp án Tier 0 100% qua CORS.');
+                    await solveScormFromTopFrameFallback(forceAll);
                 }
                 return 1;
             }
@@ -3627,6 +4061,8 @@
         extractQuestionSpecFromWrapper,
         fillQuestionDom,
         advanceToNextExamQuestion,
+        advanceCurrentQuestion,
+        solveScormFromTopFrameFallback,
         solveVisibleQuestions,
         solveAiPracticeCards,
         resetFilledCache: () => filledQuestionIds.clear()
@@ -3647,7 +4083,7 @@
     let togglePill = null;
     let activeTab = 'solve';
 
-    const MOBILE_BOOKMARKLET = "javascript:fetch('https://cdn.jsdelivr.net/gh/BaoNamYz/YANZVNEDU@main/yanzvnedu.min.js?t='+Date.now()).then(r=>r.text()).then(eval)";
+    const MOBILE_BOOKMARKLET = "javascript:fetch('https://raw.githubusercontent.com/BaoNamYz/YANZVNEDU/main/yanzvnedu.min.js?t='+Date.now()).then(r=>r.text()).then(eval)";
 
     // Listen to child SCORM iframe toast, log & config-sync requests
     if (typeof win.addEventListener === 'function') {
@@ -3880,6 +4316,7 @@
                     <div class="yv-status" id="yv-status-box">Đang quét vnEdu LMS...</div>
                     <button class="yv-btn" id="yv-btn-solve-one">⚡ Giải câu / slide hiện tại</button>
                     <button class="yv-btn green" id="yv-btn-solve-all">🚀 Giải toàn bộ bài (SCORM / Đề thi)</button>
+                    <button class="yv-btn ghost" id="yv-btn-next-q">⏭️ Qua câu / trang tiếp theo</button>
                     <div class="yv-row"><span>Tự động giải khi mở câu</span><input type="checkbox" id="yv-tg-autosolve"></div>
                     <div class="yv-row"><span>Tự động điền đáp án</span><input type="checkbox" id="yv-tg-autofill"></div>
                     <div class="yv-row"><span>Tự kiểm 2 lượt (Chính xác 100%)</span><input type="checkbox" id="yv-tg-verify"></div>
@@ -3956,6 +4393,7 @@
         // Action buttons
         document.getElementById('yv-btn-solve-one').onclick = () => VNEDU.exam?.solveVisibleQuestions?.(false);
         document.getElementById('yv-btn-solve-all').onclick = () => VNEDU.exam?.solveVisibleQuestions?.(true);
+        document.getElementById('yv-btn-next-q').onclick = () => VNEDU.exam?.advanceCurrentQuestion?.();
         document.getElementById('yv-btn-skip-media').onclick = async () => {
             const ok = await VNEDU.media?.skipCurrentMediaUnit?.();
             if (ok && VNEDU.features.autoNextLesson) {
@@ -4059,6 +4497,43 @@
             `;
             const closeBtn = document.getElementById('yv-hud-close');
             if (closeBtn) closeBtn.onclick = () => { hudEl.style.display = 'none'; };
+        });
+
+        // Mobile Top-Frame SCORM 100% Answer Sheet HUD
+        VNEDU.events.on('scormAnswerSheet', (sheet) => {
+            if (!hudEl || !sheet?.slides?.length) return;
+            const idx = Math.max(0, Math.min(sheet.slides.length - 1, Number(sheet.activeIndex || 0)));
+            sheet.activeIndex = idx;
+            const cur = sheet.slides[idx];
+            const listHtml = sheet.slides.map((s, i) => {
+                const act = i === idx ? 'background:rgba(56,189,248,0.22);border-color:#38bdf8;color:#fff;' : 'background:rgba(15,23,42,0.55);border-color:rgba(148,163,184,0.18);color:#cbd5e1;';
+                return `<div data-sidx="${i}" style="padding:4px 7px;border-radius:6px;border:1px solid;${act}margin-bottom:4px;cursor:pointer;font-size:11.5px;"><b>${VNEDU.escHtml(s.title)}</b>: <span style="color:#38bdf8;font-weight:800;">${VNEDU.escHtml(s.label)}</span></div>`;
+            }).join('');
+            hudEl.style.display = 'block';
+            hudEl.innerHTML = `
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
+                    <span style="font-size:11px;color:#4ade80;font-weight:800;">📱 ĐÁP ÁN SCORM 100% (${idx + 1}/${sheet.slides.length})</span>
+                    <button id="yv-hud-close" style="background:none;border:none;color:#94a3b8;cursor:pointer;font-size:13px;">✕</button>
+                </div>
+                <div class="yv-hud-ans">${VNEDU.escHtml(cur.title)} ➔ ${VNEDU.escHtml(cur.label)}</div>
+                <div style="max-height:140px;overflow-y:auto;margin-top:6px;">${listHtml}</div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:6px;">
+                    <button id="yv-sh-prev" class="yv-btn ghost" style="padding:5px 6px;font-size:11px;">◀ Câu trước</button>
+                    <button id="yv-sh-next" class="yv-btn ghost" style="padding:5px 6px;font-size:11px;">Câu tiếp ▶</button>
+                </div>
+                <button id="yv-sh-done" class="yv-btn green" style="padding:6px 8px;font-size:11.5px;margin-top:5px;">✅ Chấm hoàn thành 100% (10đ) ngay</button>
+            `;
+            const closeBtn = document.getElementById('yv-hud-close');
+            if (closeBtn) closeBtn.onclick = () => { hudEl.style.display = 'none'; };
+            hudEl.querySelectorAll('[data-sidx]').forEach(el => {
+                el.onclick = () => { sheet.activeIndex = Number(el.dataset.sidx); VNEDU.events.emit('scormAnswerSheet', sheet); };
+            });
+            const pBtn = document.getElementById('yv-sh-prev');
+            const nBtn = document.getElementById('yv-sh-next');
+            const dBtn = document.getElementById('yv-sh-done');
+            if (pBtn) pBtn.onclick = () => { sheet.activeIndex = Math.max(0, idx - 1); VNEDU.events.emit('scormAnswerSheet', sheet); };
+            if (nBtn) nBtn.onclick = () => { sheet.activeIndex = Math.min(sheet.slides.length - 1, idx + 1); VNEDU.events.emit('scormAnswerSheet', sheet); };
+            if (dBtn) dBtn.onclick = () => VNEDU.media?.skipScormModule5?.(100);
         });
 
         VNEDU.events.on('logAdded', () => { if (activeTab === 'logs') refreshLogsBox(); });

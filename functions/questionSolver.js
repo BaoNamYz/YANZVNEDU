@@ -438,8 +438,11 @@
             : stem;
         const cleanOpts = cleanOptionList(spec.options || []);
 
-        // Tier 0: Exact ground truth captured from API / DAP_AN / Storyline
-        const gt = (qId && VNEDU.state.groundTruth.get(qId)) || (stem && VNEDU.state.groundTruth.get(normalizeKeyStr(stem)));
+        // Tier 0: Exact ground truth captured from API / DAP_AN / Storyline (matches both raw id & id_<index>)
+        const baseQId = qId ? qId.replace(/_\d+$/, '') : '';
+        const gt = (qId && VNEDU.state.groundTruth.get(qId)) ||
+            (baseQId && VNEDU.state.groundTruth.get(baseQId)) ||
+            (stem && VNEDU.state.groundTruth.get(normalizeKeyStr(stem)));
         if (gt !== undefined && gt !== null && gt !== '') {
             const resolved = (qType === 'single_choice' || qType === 'true_false')
                 ? resolveSingleOption(gt, cleanOpts)
@@ -673,6 +676,14 @@
                 if (cm.module_id) VNEDU.state.moduleId = String(cm.module_id);
                 if (cm.name) VNEDU.state.activeUnitTitle = String(cm.name);
                 if (d.hocLieu?.id) VNEDU.state.itemId = String(d.hocLieu.id);
+                if (d.hocLieu?.title && !VNEDU.state.activeUnitTitle) VNEDU.state.activeUnitTitle = String(d.hocLieu.title);
+                if (d.hocLieu?.path) {
+                    VNEDU.state.activeScormMeta = Object.assign({}, VNEDU.state.activeScormMeta || {}, {
+                        scormPath: String(d.hocLieu.path).replace(/^\/+/, ''),
+                        indexPath: String(d.hocLieu.index_path || 'index_lms.html'),
+                        scormVersion: String(d.hocLieu.version || VNEDU.state.activeScormMeta?.scormVersion || '2004 4th Edition')
+                    });
+                }
             }
 
             // 4. Native Video Lesson (module_id = 6)
@@ -743,12 +754,12 @@
                 if (d.courseId) VNEDU.state.courseId = String(d.courseId);
                 if (d.courseModuleId) VNEDU.state.courseModuleId = String(d.courseModuleId);
                 if (d.studentId) VNEDU.state.userId = String(d.studentId);
-                VNEDU.state.activeScormMeta = {
+                VNEDU.state.activeScormMeta = Object.assign({}, VNEDU.state.activeScormMeta || {}, {
                     type: 'scorm',
                     scormIdActive: String(d.scormIdActive || d.lessonScorm?.id || ''),
                     scormVersion: String(d.scormVersion || '2004 4th Edition'),
                     isPractice: /luyện tập|kiểm tra|bài tập|quiz|test/i.test(VNEDU.state.activeUnitTitle || '')
-                };
+                });
                 VNEDU.state.lastEngine = 'vnEdu SCORM (Module 5)';
                 VNEDU.events.emit('mediaUnitLoaded', VNEDU.state.activeScormMeta);
             }

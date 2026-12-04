@@ -432,8 +432,10 @@
                     ({ courseId, courseModuleId, itemId } = resolveContextIds());
                 }
             }
-            // 2. Fetch exact unit details via getNhiemVuStudyInformation
-            if (courseModuleId && (!VNEDU.state.moduleId || !VNEDU.state.itemId)) {
+            // 2. Fetch exact unit details via getNhiemVuStudyInformation (also populates hocLieu.path for Mobile CORS SCORM!)
+            const needInfo = !VNEDU.state.moduleId || !VNEDU.state.itemId ||
+                ((VNEDU.state.moduleId === '5' || !!document.querySelector('iframe[src*="lessonScormPlayer"], iframe[src*="edu-lms"]')) && !VNEDU.state.activeScormMeta?.scormPath);
+            if (courseModuleId && needInfo) {
                 const info = await VNEDU.net.callVneduApi('/service/study/getNhiemVuStudyInformation', { nhiemVuId: courseModuleId });
                 const d = info?.data?.data || info?.data;
                 if (d?.courseModule) {
@@ -441,6 +443,14 @@
                     VNEDU.state.courseModuleId = String(d.courseModule.id || courseModuleId);
                     VNEDU.state.moduleId = String(d.courseModule.module_id || '');
                     if (d.hocLieu?.id) VNEDU.state.itemId = String(d.hocLieu.id);
+                    if (d.hocLieu?.title) VNEDU.state.activeUnitTitle = String(d.hocLieu.title);
+                    if (d.hocLieu?.path) {
+                        VNEDU.state.activeScormMeta = Object.assign({}, VNEDU.state.activeScormMeta || {}, {
+                            scormPath: String(d.hocLieu.path).replace(/^\/+/, ''),
+                            indexPath: String(d.hocLieu.index_path || 'index_lms.html'),
+                            scormVersion: String(d.hocLieu.version || VNEDU.state.activeScormMeta?.scormVersion || '2004 4th Edition')
+                        });
+                    }
                     ({ courseId, courseModuleId, itemId } = resolveContextIds());
                 }
             }
@@ -453,10 +463,10 @@
                 const sd = sc?.data?.data;
                 if (sd?.scormIdActive) {
                     if (sd.studentId) VNEDU.state.userId = String(sd.studentId);
-                    VNEDU.state.activeScormMeta = {
+                    VNEDU.state.activeScormMeta = Object.assign({}, VNEDU.state.activeScormMeta || {}, {
                         scormIdActive: String(sd.scormIdActive),
                         scormVersion: String(sd.scormVersion || '2004 4th Edition')
-                    };
+                    });
                 }
             } else if (mod === '6' && itemId && courseId && courseModuleId && !VNEDU.state.activeVideoMeta?.lessonVideoId) {
                 const vs = await VNEDU.net.callVneduApi('/module/lms/service/lessonVideo/study', {
@@ -491,26 +501,35 @@
         return false;
     }
 
-    /* ================= 5. SIDEBAR AUTO-NEXT INCOMPLETE UNIT (VaoHoc.js) ================= */
+    /* ================= 5. SIDEBAR AUTO-NEXT INCOMPLETE UNIT (VaoHoc.js + Mobile Top-bar Fallback) ================= */
     function clickNextIncompleteCourseUnit() {
         const unitBtns = Array.from(document.querySelectorAll('button[id^="hocLieu-"]'));
-        if (unitBtns.length === 0) return false;
-        const curIdx = unitBtns.findIndex(b =>
-            b.className.includes('bg-xanh') ||
-            b.className.includes('active') ||
-            (VNEDU.state.itemId && b.id === `hocLieu-${VNEDU.state.itemId}`) ||
-            (VNEDU.state.courseModuleId && b.id.includes(VNEDU.state.courseModuleId))
-        );
-        for (let i = Math.max(0, curIdx + 1); i < unitBtns.length; i++) {
-            const btn = unitBtns[i];
-            const txt = String(btn.innerText || '').toLowerCase();
-            // Skip already-100% green checkmark units (exact vnEdu VaoHocHocLieuSideBar selector!)
-            const hasDoneIcon = !!btn.querySelector('img[alt="checkbox-circle-select"], img[src*="checkbox-circle-select"], svg.text-green-500, .text-check-ok, [class*="complete"]');
-            if (!hasDoneIcon && !txt.includes('100%')) {
-                btn.click();
-                VNEDU.toast(`➡️ Chuyển bài tiếp: ${txt.split('\n')[0].slice(0, 40)}`, 1600);
-                return true;
+        if (unitBtns.length > 0) {
+            const curIdx = unitBtns.findIndex(b =>
+                b.className.includes('bg-xanh') ||
+                b.className.includes('active') ||
+                (VNEDU.state.itemId && b.id === `hocLieu-${VNEDU.state.itemId}`) ||
+                (VNEDU.state.courseModuleId && b.id.includes(VNEDU.state.courseModuleId))
+            );
+            for (let i = Math.max(0, curIdx + 1); i < unitBtns.length; i++) {
+                const btn = unitBtns[i];
+                const txt = String(btn.innerText || btn.textContent || '').toLowerCase();
+                const hasDoneIcon = !!btn.querySelector('img[alt="checkbox-circle-select"], img[src*="checkbox-circle-select"], svg.text-green-500, .text-check-ok, [class*="complete"]');
+                if (!hasDoneIcon && !txt.includes('100%')) {
+                    btn.click();
+                    VNEDU.toast(`➡️ Chuyển bài tiếp: ${txt.split('\n')[0].slice(0, 40)}`, 1600);
+                    return true;
+                }
             }
+        }
+        // Mobile fallback when left sidebar is collapsed: click vnEdu top-bar "Tiếp theo" button
+        const topNext = Array.from(document.querySelectorAll('button, a')).find(b =>
+            !b.disabled && /^tiếp theo$/i.test(String(b.innerText || b.textContent || '').trim())
+        );
+        if (topNext) {
+            topNext.click();
+            VNEDU.toast('➡️ Chuyển sang mục học tiếp theo!', 1500);
+            return true;
         }
         return false;
     }

@@ -10,7 +10,7 @@
     let togglePill = null;
     let activeTab = 'solve';
 
-    const MOBILE_BOOKMARKLET = "javascript:fetch('https://cdn.jsdelivr.net/gh/BaoNamYz/YANZVNEDU@main/yanzvnedu.min.js?t='+Date.now()).then(r=>r.text()).then(eval)";
+    const MOBILE_BOOKMARKLET = "javascript:fetch('https://raw.githubusercontent.com/BaoNamYz/YANZVNEDU/main/yanzvnedu.min.js?t='+Date.now()).then(r=>r.text()).then(eval)";
 
     // Listen to child SCORM iframe toast, log & config-sync requests
     if (typeof win.addEventListener === 'function') {
@@ -243,6 +243,7 @@
                     <div class="yv-status" id="yv-status-box">Đang quét vnEdu LMS...</div>
                     <button class="yv-btn" id="yv-btn-solve-one">⚡ Giải câu / slide hiện tại</button>
                     <button class="yv-btn green" id="yv-btn-solve-all">🚀 Giải toàn bộ bài (SCORM / Đề thi)</button>
+                    <button class="yv-btn ghost" id="yv-btn-next-q">⏭️ Qua câu / trang tiếp theo</button>
                     <div class="yv-row"><span>Tự động giải khi mở câu</span><input type="checkbox" id="yv-tg-autosolve"></div>
                     <div class="yv-row"><span>Tự động điền đáp án</span><input type="checkbox" id="yv-tg-autofill"></div>
                     <div class="yv-row"><span>Tự kiểm 2 lượt (Chính xác 100%)</span><input type="checkbox" id="yv-tg-verify"></div>
@@ -319,6 +320,7 @@
         // Action buttons
         document.getElementById('yv-btn-solve-one').onclick = () => VNEDU.exam?.solveVisibleQuestions?.(false);
         document.getElementById('yv-btn-solve-all').onclick = () => VNEDU.exam?.solveVisibleQuestions?.(true);
+        document.getElementById('yv-btn-next-q').onclick = () => VNEDU.exam?.advanceCurrentQuestion?.();
         document.getElementById('yv-btn-skip-media').onclick = async () => {
             const ok = await VNEDU.media?.skipCurrentMediaUnit?.();
             if (ok && VNEDU.features.autoNextLesson) {
@@ -422,6 +424,43 @@
             `;
             const closeBtn = document.getElementById('yv-hud-close');
             if (closeBtn) closeBtn.onclick = () => { hudEl.style.display = 'none'; };
+        });
+
+        // Mobile Top-Frame SCORM 100% Answer Sheet HUD
+        VNEDU.events.on('scormAnswerSheet', (sheet) => {
+            if (!hudEl || !sheet?.slides?.length) return;
+            const idx = Math.max(0, Math.min(sheet.slides.length - 1, Number(sheet.activeIndex || 0)));
+            sheet.activeIndex = idx;
+            const cur = sheet.slides[idx];
+            const listHtml = sheet.slides.map((s, i) => {
+                const act = i === idx ? 'background:rgba(56,189,248,0.22);border-color:#38bdf8;color:#fff;' : 'background:rgba(15,23,42,0.55);border-color:rgba(148,163,184,0.18);color:#cbd5e1;';
+                return `<div data-sidx="${i}" style="padding:4px 7px;border-radius:6px;border:1px solid;${act}margin-bottom:4px;cursor:pointer;font-size:11.5px;"><b>${VNEDU.escHtml(s.title)}</b>: <span style="color:#38bdf8;font-weight:800;">${VNEDU.escHtml(s.label)}</span></div>`;
+            }).join('');
+            hudEl.style.display = 'block';
+            hudEl.innerHTML = `
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
+                    <span style="font-size:11px;color:#4ade80;font-weight:800;">📱 ĐÁP ÁN SCORM 100% (${idx + 1}/${sheet.slides.length})</span>
+                    <button id="yv-hud-close" style="background:none;border:none;color:#94a3b8;cursor:pointer;font-size:13px;">✕</button>
+                </div>
+                <div class="yv-hud-ans">${VNEDU.escHtml(cur.title)} ➔ ${VNEDU.escHtml(cur.label)}</div>
+                <div style="max-height:140px;overflow-y:auto;margin-top:6px;">${listHtml}</div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:6px;">
+                    <button id="yv-sh-prev" class="yv-btn ghost" style="padding:5px 6px;font-size:11px;">◀ Câu trước</button>
+                    <button id="yv-sh-next" class="yv-btn ghost" style="padding:5px 6px;font-size:11px;">Câu tiếp ▶</button>
+                </div>
+                <button id="yv-sh-done" class="yv-btn green" style="padding:6px 8px;font-size:11.5px;margin-top:5px;">✅ Chấm hoàn thành 100% (10đ) ngay</button>
+            `;
+            const closeBtn = document.getElementById('yv-hud-close');
+            if (closeBtn) closeBtn.onclick = () => { hudEl.style.display = 'none'; };
+            hudEl.querySelectorAll('[data-sidx]').forEach(el => {
+                el.onclick = () => { sheet.activeIndex = Number(el.dataset.sidx); VNEDU.events.emit('scormAnswerSheet', sheet); };
+            });
+            const pBtn = document.getElementById('yv-sh-prev');
+            const nBtn = document.getElementById('yv-sh-next');
+            const dBtn = document.getElementById('yv-sh-done');
+            if (pBtn) pBtn.onclick = () => { sheet.activeIndex = Math.max(0, idx - 1); VNEDU.events.emit('scormAnswerSheet', sheet); };
+            if (nBtn) nBtn.onclick = () => { sheet.activeIndex = Math.min(sheet.slides.length - 1, idx + 1); VNEDU.events.emit('scormAnswerSheet', sheet); };
+            if (dBtn) dBtn.onclick = () => VNEDU.media?.skipScormModule5?.(100);
         });
 
         VNEDU.events.on('logAdded', () => { if (activeTab === 'logs') refreshLogsBox(); });

@@ -1,4 +1,4 @@
-# YANZVNEDU v1.0.5 — vnEdu LMS Auto-Solver & Video Skip
+# YANZVNEDU v1.0.6 — vnEdu LMS Auto-Solver & Video Skip
 
 Tool hỗ trợ học tập và giải bài toàn diện trên hệ thống **VNPT vnEdu LMS (`*.lms.vnedu.vn`)**, thiết kế theo kiến trúc modular của YANZKHAN:
 
@@ -31,11 +31,11 @@ Cài file `YANZVNEDU.user.js`.
 ### Cách 3: Code JavaScript 1 dòng dán trên Điện thoại (Bookmarklet — giống YANZKHAN)
 Copy 1 dòng sau lưu vào URL của Bookmark (hoặc dán vào thanh địa chỉ trình duyệt, đảm bảo có `javascript:` ở đầu):
 ```javascript
-javascript:fetch('https://cdn.jsdelivr.net/gh/BaoNamYz/YANZVNEDU@main/yanzvnedu.min.js?t='+Date.now()).then(r=>r.text()).then(eval)
-```
-Link dự phòng (GitHub Raw):
-```javascript
 javascript:fetch('https://raw.githubusercontent.com/BaoNamYz/YANZVNEDU/main/yanzvnedu.min.js?t='+Date.now()).then(r=>r.text()).then(eval)
+```
+Link dự phòng (jsDelivr CDN):
+```javascript
+javascript:fetch('https://cdn.jsdelivr.net/gh/BaoNamYz/YANZVNEDU@main/yanzvnedu.min.js?t='+Date.now()).then(r=>r.text()).then(eval)
 ```
 
 ## Build & E2E Test
