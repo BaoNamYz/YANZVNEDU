@@ -109,11 +109,11 @@ CODE JAVASCRIPT DAN TREN DIEN THOAI - YANZVNEDU v{VERSION}
 (Dung cho Chrome / Safari / Coc Coc / Kiwi / Via Mobile & F12 PC)
 =========================================================
 
-[CODE 1 DONG - COPY DONG NAY DE DAN] (GitHub Raw - cap nhat tuc thi, khong dinh cache cu):
-javascript:fetch('https://raw.githubusercontent.com/BaoNamYz/YANZVNEDU/main/yanzvnedu.min.js?t='+Date.now()).then(r=>r.text()).then(eval)
+[CODE 1 DONG - COPY DONG NAY DE DAN] (jsDelivr tag v{VERSION} nhanh o VN + tu dong du phong GitHub Raw, dung void() chuan Safari/Chrome DT):
+javascript:void(fetch('https://cdn.jsdelivr.net/gh/BaoNamYz/YANZVNEDU@v{VERSION}/yanzvnedu.min.js').catch(()=>fetch('https://raw.githubusercontent.com/BaoNamYz/YANZVNEDU/main/yanzvnedu.min.js?t='+Date.now())).then(r=>r.text()).then(t=>(0,eval)(t)))
 
-[CODE DU PHONG] (jsDelivr CDN):
-javascript:fetch('https://cdn.jsdelivr.net/gh/BaoNamYz/YANZVNEDU@main/yanzvnedu.min.js?t='+Date.now()).then(r=>r.text()).then(eval)
+[CODE DU PHONG NGAN GON] (GitHub Raw):
+javascript:void(fetch('https://raw.githubusercontent.com/BaoNamYz/YANZVNEDU/main/yanzvnedu.min.js?t='+Date.now()).then(r=>r.text()).then(t=>(0,eval)(t)))
 
 ---------------------------------------------------------
 CACH DUNG TREN DIEN THOAI (ANDROID / IPHONE):

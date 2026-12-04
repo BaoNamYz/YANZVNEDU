@@ -517,7 +517,35 @@
                     spec25.stem.includes('x^3') && fillAtt25 === true && attClicked25 === true &&
                     advPag25.advanced === true && pagClicked25 === true && !!document.getElementById('yv-btn-next-q'));
 
-                const allPassed = failCount === 0 && passCount >= 25;
+                // 26. Mobile v1.0.7 hardening: SCORM cache clears per baseUrl (no stale answers across lessons), HUD z-index > Menu, void() Bookmarklet
+                const prevFetch26 = window.fetch;
+                window.fetch = async (url) => {
+                    const u = String(url);
+                    const mk = (k, obj) => `window.globalProvideData('${k}', ${JSON.stringify(JSON.stringify(obj))});`;
+                    const isPkgB = u.includes('/pkgB/');
+                    if (u.endsWith('frame.js')) {
+                        return { ok: true, status: 200, headers: { get: () => 'text/javascript' }, text: async () => mk('frame', { navData: { outline: { links: [{ slideid: '_player.sc1.sameSlide1', displaytext: 'Câu 1' }] } } }) };
+                    }
+                    if (u.endsWith('data.js')) {
+                        return { ok: true, status: 200, headers: { get: () => 'text/javascript' }, text: async () => mk('data', { scenes: [{ id: 'scScore', slides: [{ id: 'scScore.scoreSlide' }] }] }) };
+                    }
+                    if (u.endsWith('scoreSlide.js')) {
+                        const ans = isPkgB ? '9,99' : '1,23';
+                        return { ok: true, status: 200, headers: { get: () => 'text/javascript' }, text: async () => mk('scoreSlide', { id: 'scoreSlide', actionGroups: { g: { kind: 'if_action', condition: { statement: { kind: 'compare', operator: 'eq', valuea: '_player.#dien_1', valueb: ans, typeb: 'string' } }, thenActions: [{ kind: 'adjustvar', variable: '_player.Tongcau_Dung', operator: 'add', value: { value: 1 } }] } } }) };
+                    }
+                    return { ok: true, status: 200, headers: { get: () => 'text/javascript' }, text: async () => mk('sameSlide1', { id: 'sameSlide1', objects: [{ kind: 'textinput', id: 'inp26', bindto: '_player.dien_1' }] }) };
+                };
+                const res26A = await window.VNEDU.scorm.extractAllScormAnswersFromBaseUrl('https://edu-lms.lms.vnedu.vn/pkgA/');
+                const res26B = await window.VNEDU.scorm.extractAllScormAnswersFromBaseUrl('https://edu-lms.lms.vnedu.vn/pkgB/');
+                window.fetch = prevFetch26;
+                const hudZ26 = Number(getComputedStyle(document.getElementById('yanzvnedu-hud')).zIndex || 0);
+                const menuZ26 = Number(getComputedStyle(document.getElementById('yanzvnedu-menu')).zIndex || 0);
+                const bm26 = window.VNEDU.ui?.MOBILE_BOOKMARKLET || '';
+                log('26. SCORM cache isolation across lessons ("1,23" vs "9,99"), HUD z-index > Menu & void() Bookmarklet',
+                    res26A?.slides?.[0]?.label === '1,23' && res26B?.slides?.[0]?.label === '9,99' &&
+                    hudZ26 > menuZ26 && bm26.startsWith('javascript:void(') && bm26.includes('(0,eval)'));
+
+                const allPassed = failCount === 0 && passCount >= 26;
                 document.title = allPassed ? 'YANZVNEDU_E2E_PASSED' : 'YANZVNEDU_E2E_FAILED';
                 log(`\nSUMMARY: ${passCount} PASSED, ${failCount} FAILS. STATUS: ${document.title}`, allPassed);
             } catch (err) {

@@ -472,30 +472,49 @@
     }
 
     async function solveScormFromTopFrameFallback(forceAll = false) {
+        VNEDU.events.emit('scormMobileLoading', { forceAll });
         await VNEDU.media?.hydrateUnitMetaIfMissing?.();
         const scormPath = VNEDU.state.activeScormMeta?.scormPath || '';
         let sheet = null;
         if (scormPath && VNEDU.scorm?.extractAllScormAnswersFromBaseUrl) {
-            const baseUrl = /^https?:\/\//i.test(scormPath)
-                ? scormPath
-                : `https://edu-lms.lms.vnedu.vn/objectstorage4-lms-school/${scormPath}/`;
-            sheet = await VNEDU.scorm.extractAllScormAnswersFromBaseUrl(baseUrl);
-            if (sheet && sheet.slides?.length > 0) {
-                VNEDU.state.scormSheet = { ...sheet, activeIndex: 0 };
-                VNEDU.events.emit('scormAnswerSheet', VNEDU.state.scormSheet);
-                VNEDU.appendLog(`[Mobile SCORM 100%] Đã trích xuất ${sheet.slides.length} đáp án gốc: ` + sheet.slides.map(s => `${s.title}: ${s.label}`).join(' | '));
+            const candidateBases = /^https?:\/\//i.test(scormPath)
+                ? [scormPath]
+                : [
+                    `https://edu-lms.lms.vnedu.vn/objectstorage4-lms-school/${scormPath}/`,
+                    `https://edu-lms.lms.vnedu.vn/objectstorage3-lms-school/${scormPath}/`,
+                    `https://edu-lms.lms.vnedu.vn/objectstorage2-lms-school/${scormPath}/`,
+                    `https://edu-lms.lms.vnedu.vn/objectstorage5-lms-school/${scormPath}/`,
+                    `https://edu-lms.lms.vnedu.vn/objectstorage1-lms-school/${scormPath}/`
+                ];
+            for (const baseUrl of candidateBases) {
+                const res = await VNEDU.scorm.extractAllScormAnswersFromBaseUrl(baseUrl);
+                if (res && res.slides?.length > 0) {
+                    sheet = res;
+                    break;
+                }
             }
         }
-        if (forceAll) {
-            await VNEDU.media?.skipScormModule5?.(100);
-            if (VNEDU.features.autoNextLesson) {
-                await VNEDU.delay(1100);
-                VNEDU.media?.clickNextIncompleteCourseUnit?.();
-            }
-        } else if (!sheet || !sheet.slides?.length) {
-            await VNEDU.media?.skipScormModule5?.(100);
+        let graded = false;
+        if (forceAll || !sheet || !sheet.slides?.length) {
+            graded = !!(await VNEDU.media?.skipScormModule5?.(100));
+        }
+        if (sheet && sheet.slides?.length > 0) {
+            VNEDU.state.scormSheet = { ...sheet, activeIndex: 0, graded };
+            VNEDU.events.emit('scormAnswerSheet', VNEDU.state.scormSheet);
+            VNEDU.appendLog(`[Mobile SCORM 100%] Đã trích xuất ${sheet.slides.length} đáp án gốc (graded=${graded}): ` + sheet.slides.map(s => `${s.title}: ${s.label}`).join(' | '));
+            VNEDU.toast(graded
+                ? `✅ Đã chấm 100% (10đ) & hiện bảng ${sheet.slides.length} đáp án!`
+                : `📱 Đã hiện bảng ${sheet.slides.length} đáp án chuẩn 100%!`, 2600);
         } else {
-            VNEDU.toast(`📱 Đã hiện bảng ${sheet.slides.length} đáp án chuẩn 100%! Bấm "Giải toàn bộ" để chấm 100% ngay.`, 2800);
+            VNEDU.events.emit('scormAnswerSheet', {
+                slides: [{ title: 'Trạng thái', label: graded ? 'Đã gửi chấm hoàn thành 100% lên vnEdu!' : 'Không đọc được gói SCORM — mở tab Logs để xem chi tiết' }],
+                activeIndex: 0,
+                graded
+            });
+        }
+        if (forceAll && graded && VNEDU.features.autoNextLesson) {
+            await VNEDU.delay(1100);
+            VNEDU.media?.clickNextIncompleteCourseUnit?.();
         }
         return sheet;
     }

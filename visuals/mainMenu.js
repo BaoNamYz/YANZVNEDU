@@ -10,7 +10,7 @@
     let togglePill = null;
     let activeTab = 'solve';
 
-    const MOBILE_BOOKMARKLET = "javascript:fetch('https://raw.githubusercontent.com/BaoNamYz/YANZVNEDU/main/yanzvnedu.min.js?t='+Date.now()).then(r=>r.text()).then(eval)";
+    const MOBILE_BOOKMARKLET = `javascript:void(fetch('https://cdn.jsdelivr.net/gh/BaoNamYz/YANZVNEDU@v${VNEDU.version}/yanzvnedu.min.js').catch(()=>fetch('https://raw.githubusercontent.com/BaoNamYz/YANZVNEDU/main/yanzvnedu.min.js?t='+Date.now())).then(r=>r.text()).then(t=>(0,eval)(t)))`;
 
     // Listen to child SCORM iframe toast, log & config-sync requests
     if (typeof win.addEventListener === 'function') {
@@ -140,11 +140,26 @@
                 white-space: pre-wrap; word-break: break-word;
             }
             #yanzvnedu-hud {
-                position: fixed; bottom: 16px; left: 12px; z-index: 2147483645;
-                max-width: min(380px, calc(100vw - 24px)); background: rgba(11,17,32,0.93); backdrop-filter: blur(10px);
-                border: 1px solid rgba(56,189,248,0.45); border-radius: 12px; padding: 9px 13px;
+                position: fixed; bottom: 12px; left: 10px; right: auto; z-index: 2147483647;
+                width: min(380px, calc(100vw - 20px)); max-width: calc(100vw - 20px);
+                background: rgba(11,17,32,0.96); backdrop-filter: blur(10px);
+                border: 1.5px solid rgba(56,189,248,0.65); border-radius: 12px; padding: 10px 12px;
                 color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-                font-size: 12px; box-shadow: 0 10px 28px rgba(0,0,0,0.5); display: none;
+                font-size: 12px; box-shadow: 0 12px 32px rgba(0,0,0,0.65); display: none; box-sizing: border-box;
+            }
+            @media (max-width: 640px) {
+                #yanzvnedu-pill {
+                    top: auto !important; bottom: 12px !important; right: 10px !important;
+                    padding: 7px 11px !important; font-size: 11.5px !important;
+                }
+                #yanzvnedu-menu {
+                    top: 10px !important; left: 10px !important; right: 10px !important;
+                    width: auto !important; max-height: 76vh !important;
+                }
+                #yanzvnedu-hud {
+                    left: 10px !important; right: 10px !important; bottom: 54px !important;
+                    width: auto !important; max-width: none !important;
+                }
             }
             #yanzvnedu-hud .yv-hud-ans { font-weight: 800; color: #38bdf8; font-size: 13px; margin-top: 3px; }
             #yanzvnedu-hud .yv-hud-reason { color: #cbd5e1; font-size: 11.5px; margin-top: 5px; max-height: 110px; overflow-y: auto; border-top: 1px solid rgba(148,163,184,0.18); padding-top: 5px; }
@@ -426,9 +441,17 @@
             if (closeBtn) closeBtn.onclick = () => { hudEl.style.display = 'none'; };
         });
 
-        // Mobile Top-Frame SCORM 100% Answer Sheet HUD
+        // Mobile Top-Frame SCORM 100% Answer Sheet HUD (always above menu & auto-collapses menu on phone!)
+        VNEDU.events.on('scormMobileLoading', () => {
+            if (!hudEl) return;
+            if (menuEl && win.innerWidth <= 768) menuEl.classList.remove('open');
+            hudEl.style.display = 'block';
+            hudEl.innerHTML = `<div style="font-size:12px;color:#38bdf8;font-weight:700;">⏳ Đang lấy bảng đáp án SCORM chuẩn 100%...</div>`;
+        });
+
         VNEDU.events.on('scormAnswerSheet', (sheet) => {
             if (!hudEl || !sheet?.slides?.length) return;
+            if (menuEl && win.innerWidth <= 768) menuEl.classList.remove('open');
             const idx = Math.max(0, Math.min(sheet.slides.length - 1, Number(sheet.activeIndex || 0)));
             sheet.activeIndex = idx;
             const cur = sheet.slides[idx];
@@ -436,11 +459,17 @@
                 const act = i === idx ? 'background:rgba(56,189,248,0.22);border-color:#38bdf8;color:#fff;' : 'background:rgba(15,23,42,0.55);border-color:rgba(148,163,184,0.18);color:#cbd5e1;';
                 return `<div data-sidx="${i}" style="padding:4px 7px;border-radius:6px;border:1px solid;${act}margin-bottom:4px;cursor:pointer;font-size:11.5px;"><b>${VNEDU.escHtml(s.title)}</b>: <span style="color:#38bdf8;font-weight:800;">${VNEDU.escHtml(s.label)}</span></div>`;
             }).join('');
+            const badge = sheet.graded
+                ? `<span style="font-size:10.5px;color:#4ade80;font-weight:800;">✅ ĐÃ CHẤM 100% (10đ)</span>`
+                : `<span style="font-size:11px;color:#38bdf8;font-weight:800;">📱 ĐÁP ÁN SCORM (${idx + 1}/${sheet.slides.length})</span>`;
             hudEl.style.display = 'block';
             hudEl.innerHTML = `
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
-                    <span style="font-size:11px;color:#4ade80;font-weight:800;">📱 ĐÁP ÁN SCORM 100% (${idx + 1}/${sheet.slides.length})</span>
-                    <button id="yv-hud-close" style="background:none;border:none;color:#94a3b8;cursor:pointer;font-size:13px;">✕</button>
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px;">
+                    ${badge}
+                    <div style="display:flex;gap:6px;align-items:center;">
+                        <button id="yv-hud-menu" style="background:rgba(30,41,59,0.9);border:1px solid rgba(148,163,184,0.3);color:#e2e8f0;border-radius:6px;padding:2px 7px;cursor:pointer;font-size:11px;">Menu</button>
+                        <button id="yv-hud-close" style="background:none;border:none;color:#94a3b8;cursor:pointer;font-size:13px;">✕</button>
+                    </div>
                 </div>
                 <div class="yv-hud-ans">${VNEDU.escHtml(cur.title)} ➔ ${VNEDU.escHtml(cur.label)}</div>
                 <div style="max-height:140px;overflow-y:auto;margin-top:6px;">${listHtml}</div>
@@ -448,20 +477,38 @@
                     <button id="yv-sh-prev" class="yv-btn ghost" style="padding:5px 6px;font-size:11px;">◀ Câu trước</button>
                     <button id="yv-sh-next" class="yv-btn ghost" style="padding:5px 6px;font-size:11px;">Câu tiếp ▶</button>
                 </div>
-                <button id="yv-sh-done" class="yv-btn green" style="padding:6px 8px;font-size:11.5px;margin-top:5px;">✅ Chấm hoàn thành 100% (10đ) ngay</button>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:5px;">
+                    <button id="yv-sh-done" class="yv-btn green" style="padding:6px 6px;font-size:11px;">✅ Chấm 100% (10đ)</button>
+                    <button id="yv-sh-nextunit" class="yv-btn amber" style="padding:6px 6px;font-size:11px;">➡️ Bài tiếp theo</button>
+                </div>
             `;
             const closeBtn = document.getElementById('yv-hud-close');
             if (closeBtn) closeBtn.onclick = () => { hudEl.style.display = 'none'; };
+            const openMenuBtn = document.getElementById('yv-hud-menu');
+            if (openMenuBtn) openMenuBtn.onclick = () => { menuEl?.classList.add('open'); };
             hudEl.querySelectorAll('[data-sidx]').forEach(el => {
                 el.onclick = () => { sheet.activeIndex = Number(el.dataset.sidx); VNEDU.events.emit('scormAnswerSheet', sheet); };
             });
             const pBtn = document.getElementById('yv-sh-prev');
             const nBtn = document.getElementById('yv-sh-next');
             const dBtn = document.getElementById('yv-sh-done');
+            const nuBtn = document.getElementById('yv-sh-nextunit');
             if (pBtn) pBtn.onclick = () => { sheet.activeIndex = Math.max(0, idx - 1); VNEDU.events.emit('scormAnswerSheet', sheet); };
             if (nBtn) nBtn.onclick = () => { sheet.activeIndex = Math.min(sheet.slides.length - 1, idx + 1); VNEDU.events.emit('scormAnswerSheet', sheet); };
-            if (dBtn) dBtn.onclick = () => VNEDU.media?.skipScormModule5?.(100);
+            if (dBtn) dBtn.onclick = async () => {
+                await VNEDU.media?.skipScormModule5?.(100);
+                sheet.graded = true;
+                VNEDU.events.emit('scormAnswerSheet', sheet);
+            };
+            if (nuBtn) nuBtn.onclick = () => VNEDU.media?.clickNextIncompleteCourseUnit?.();
         });
+
+        // Auto-open menu immediately when injected via Mobile Bookmarklet / Console (no Extension/Tampermonkey!)
+        const isBookmarkletMode = VNEDU.isLiveOrigin && !VNEDU.net?.hasExtensionBridge?.() && typeof GM_info === 'undefined';
+        if (isBookmarkletMode) {
+            menuEl.classList.add('open');
+            VNEDU.toast(`⚡ YANZVNEDU v${VNEDU.version} đã bật trên trình duyệt!`, 2200);
+        }
 
         VNEDU.events.on('logAdded', () => { if (activeTab === 'logs') refreshLogsBox(); });
         VNEDU.events.on('configHydrated', () => {

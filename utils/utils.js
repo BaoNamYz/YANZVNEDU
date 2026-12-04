@@ -272,7 +272,7 @@
 
     /* ================= SAME-ORIGIN AUTHENTICATED VNEDU API HELPER (PHP multipart/form-data + raw JWT) ================= */
     function readVneduAuth() {
-        let jwt = vneduState.state.jwtToken || '';
+        let jwt = '';
         let userId = vneduState.state.userId || '';
         try {
             for (const store of [localStorage, sessionStorage]) {
@@ -303,6 +303,7 @@
                 }
             }
         } catch (e) {}
+        if (!jwt && vneduState.state.jwtToken) jwt = vneduState.state.jwtToken;
         // Fallback: grab _t token from SCORM player iframe query string
         if (!jwt) {
             try {
@@ -424,7 +425,7 @@
     const savedCfg = loadSavedConfig() || {};
 
     const vneduState = {
-        version: '1.0.6',
+        version: '1.0.7',
         isLiveOrigin,
         isTopFrame,
         isScormHost,
@@ -443,6 +444,7 @@
             clearTimeout: nativeClearTimeout
         },
         net: {
+            hasExtensionBridge,
             requestExternal,
             nativeFetch,
             callVneduApi,

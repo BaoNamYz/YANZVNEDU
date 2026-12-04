@@ -376,9 +376,17 @@
     }
 
     /* Top-frame CORS Tier 0 SCORM Answer Extractor (works on Chrome/Safari Mobile Bookmarklet with ZERO extension!) */
+    let lastExtractedBaseUrl = '';
+
     async function extractAllScormAnswersFromBaseUrl(baseUrl) {
         if (!baseUrl) return null;
         const cleanBase = baseUrl.endsWith('/') ? baseUrl : (baseUrl + '/');
+        // Clear stale caches whenever switching to a different SCORM package (Storyline templates reuse slide IDs & dien_1..N!)
+        if (lastExtractedBaseUrl !== cleanBase) {
+            slideDataCache.clear();
+            shortAnswerKeyMap.clear();
+            lastExtractedBaseUrl = cleanBase;
+        }
         const fetchFromBase = async (rel) => {
             try {
                 const r = await VNEDU.net.requestExternal(cleanBase + rel, { method: 'GET', timeoutMs: 10000, credentials: 'omit' });
