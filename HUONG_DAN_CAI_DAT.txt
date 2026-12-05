@@ -1,27 +1,31 @@
-=========================================================
-HUONG DAN CAI DAT YANZVNEDU v1.0.7 (vnEdu LMS)
-=========================================================
+============================================================
+   YANZVNEDU VIP v1.0.8 — HƯỚNG DẪN CÀI ĐẶT & KÍCH HOẠT
+   Hỗ trợ toàn diện *.lms.vnedu.vn (PC + Điện thoại Android/iOS)
+   Shop Key & Reset HWID: https://yanzbnshop.onrender.com
+============================================================
 
-CACH 1: Chrome / Edge / Coc Coc Extension (KHUYEN DUNG TREN PC)
-1. Mo trinh duyet -> vao chrome://extensions/ (hoac edge://extensions/)
-2. Bat "Che do danh cho nha phat trien" (Developer mode)
-3. Bam "Tai tien ich da giai nen" (Load unpacked) -> chon thu muc YANZVNEDU_Extension
-4. Vao https://thptduongdong.lms.vnedu.vn/ -> F5
-5. Bam nut YANZVNEDU goc phai tren (hoac phim Alt + H / Insert)
+1. KÍCH HOẠT KEY BẢN QUYỀN (BẮT BUỘC)
+   - Mua Key dạng `YANZ-VNEDU-XXXX-XXXX-XXXX` tại: https://yanzbnshop.onrender.com/#shop-keys
+   - Khi mở trang *.lms.vnedu.vn, khung kích hoạt YANZVNEDU VIP sẽ hiện ở góc phải.
+   - Dán mã Key -> bấm "Kích Hoạt Ngay" (tự xác thực chữ ký Ed25519 + HWID).
+   - Nếu đổi máy / đổi trình duyệt: vào https://yanzbnshop.onrender.com/#reset-hwid để Reset HWID.
 
-CACH 2: Tampermonkey / Violentmonkey
-1. Keo tha file YANZVNEDU.user.js vao Tampermonkey -> Bam Luu (Ctrl + S)
-2. Vao https://thptduongdong.lms.vnedu.vn/ -> F5
+2. CÁCH CÀI TRÊN MÁY TÍNH (CHROME / EDGE / CỐC CỐC) — KHUYÊN DÙNG
+   - Giải nén thư mục gói tải về.
+   - Mở `chrome://extensions` (hoặc `edge://extensions`) -> bật "Chế độ dành cho nhà phát triển" (Developer mode).
+   - Bấm "Tải tiện ích đã giải nén" (Load unpacked) -> chọn thư mục `YANZVNEDU_Extension_CoKey`.
+   - Vào lại trang vnEdu LMS -> nhấn F5 -> nhập Key -> dùng đầy đủ SCORM Tier 0 100%, COC Exam 9 dạng & Bỏ qua Video!
 
-CACH 3: CODE JAVASCRIPT 1 DONG DAN TREN DIEN THOAI (BOOKMARKLET)
-- Copy 1 dong sau (xem chi tiet them trong file CODE_DAN_DIEN_THOAI.txt):
-  javascript:void(fetch('https://cdn.jsdelivr.net/gh/BaoNamYz/YANZVNEDU@v1.0.7/yanzvnedu.min.js').catch(()=>fetch('https://raw.githubusercontent.com/BaoNamYz/YANZVNEDU/main/yanzvnedu.min.js?t='+Date.now())).then(r=>r.text()).then(t=>(0,eval)(t)))
-- Luu vao URL cua 1 Bookmark ten "YANZVNEDU" tren Chrome / Safari / Coc Coc Mobile.
-- Vao bai hoc tren https://thptduongdong.lms.vnedu.vn/ -> go "YANZVNEDU" vao thanh dia chi -> chon Bookmark do de bat menu!
+3. CÁCH CÀI QUA TAMPERMONKEY (PC & KIWI/MISES ANDROID)
+   - Cài tiện ích Tampermonkey -> kéo thả hoặc dán nội dung file `YANZVNEDU_CoKey.user.js` -> Lưu (Ctrl+S).
 
-LUU Y SU DUNG:
-- Khoa [BAI HOC SO] (Toan / Tieng Anh dang SCORM): bam "Giai toan bo bai (SCORM / De thi)" -> giai chuan 100% khong can API Key.
-- Bai giang Video / Slide / PDF / SCORM ly thuyet: vao tab "Video" -> bam "Bo qua Video / Hoan thanh bai giang 100%".
-- De thi / Bai tap kiem tra (COC Exam): vao tab "AI & Key" dan API Key Gemini (AIza...) hoac Groq (gsk_...) -> bam "Giai toan bo bai".
-- Phim tat PC: Alt+H / Insert (Mo/Dong Menu) | Alt+S (Giai cau hien tai) | Alt+V (Bo qua Video 100%)
-=========================================================
+4. CÁCH CHẠY TRÊN ĐIỆN THOẠI (CHROME / SAFARI — KHÔNG CẦN CÀI APP)
+   - Mở file `CODE_DAN_DIEN_THOAI.txt`, copy dòng Bookmarklet 1 dòng:
+     javascript:void(fetch('https://yanzbnshop.onrender.com/api/v1/yanzvnedu/cokey.js').then(r=>r.text()).then(t=>(0,eval)(t)))
+   - Lưu thành Dấu trang (Bookmark) tên `YANZVNEDU` -> vào bài học vnEdu -> gõ `YANZVNEDU` trên thanh địa chỉ -> bấm vào dấu trang -> nhập Key!
+
+5. TÍNH NĂNG NỔI BẬT
+   - SCORM Articulate Storyline Tier 0 (100% đáp án gốc, KHÔNG cần API Key AI, hỗ trợ cả Mobile CORS Answer Sheet + Chấm 100% 10đ).
+   - Đề thi COC 9 dạng (Trắc nghiệm, Đúng/Sai, Trả lời ngắn, Kéo thả, Nối cặp, Điền khuyết, Tự luận) + Multi-AI Vision 2-Pass (Gemini / Groq / OpenRouter / DeepSeek / Cerebras / NVIDIA).
+   - Bỏ qua Video / Audio / Slide / PDF / SCORM 100% + tự chuyển bài tiếp theo.
+============================================================

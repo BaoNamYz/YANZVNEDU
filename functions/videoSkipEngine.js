@@ -59,6 +59,10 @@
     }
 
     function setVideoPlaybackSpeed(rate = 16) {
+        if (VNEDU.license && !VNEDU.license.isLicensed()) {
+            VNEDU.license.showLicenseModal?.('Vui lòng kích hoạt Key YANZ-VNEDU để tăng tốc Video!');
+            return 0;
+        }
         const clamped = Math.max(0.5, Math.min(16, Number(rate || 16)));
         let count = 0;
         document.querySelectorAll('video, audio').forEach(m => {
@@ -484,6 +488,10 @@
 
     /* Unified Smart Skip dispatcher */
     async function skipCurrentMediaUnit() {
+        if (VNEDU.license && !VNEDU.license.isLicensed()) {
+            VNEDU.license.showLicenseModal?.('Vui lòng kích hoạt Key YANZ-VNEDU để bỏ qua Video!');
+            return false;
+        }
         await hydrateUnitMetaIfMissing();
         const mod = String(VNEDU.state.moduleId || '');
         if (mod === '6' || document.querySelector('video[id^="video-"], .plyr video')) return await skipNativeVideoModule6();
@@ -537,6 +545,7 @@
     // Auto-skip listener when a media unit loads and user enabled autoSkipVideo
     VNEDU.events.on('mediaUnitLoaded', (meta) => {
         if (!VNEDU.features.autoSkipVideo) return;
+        if (VNEDU.license && !VNEDU.license.isLicensed()) return;
         if (meta?.type === 'scorm' && meta?.isPractice) return;
         VNEDU.timers.setTimeout(async () => {
             const ok = await skipCurrentMediaUnit();

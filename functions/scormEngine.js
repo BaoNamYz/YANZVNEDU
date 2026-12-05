@@ -585,6 +585,7 @@
     }
 
     async function solveCurrentStorylineSlide() {
+        if (VNEDU.license && !VNEDU.license.isLicensed()) return { solved: false, reason: 'unlicensed' };
         await dismissMobileStartOverlay();
         const slideId = getActiveStorylineSlideId();
         if (!slideId) return { solved: false, reason: 'no_slide' };
@@ -869,6 +870,7 @@
     }
 
     function completeScorm100(scoreRaw = 100) {
+        if (VNEDU.license && !VNEDU.license.isLicensed()) return false;
         let ok = false;
         const scoreNum = Math.min(100, Math.max(0, Number(scoreRaw ?? 100)));
         // Stop/fast-forward any embedded <video>/<audio> playing inside Storyline slide
@@ -942,6 +944,7 @@
     }
 
     async function runFullScormAutoSolve(autoSubmit = false) {
+        if (VNEDU.license && !VNEDU.license.isLicensed()) return false;
         if (isAutoRunningScorm) return false;
         isAutoRunningScorm = true;
         let solvedSlides = 0;
@@ -1029,6 +1032,7 @@
     if (VNEDU.isScormHost || /story|index_lms/i.test(location.pathname || '')) {
         VNEDU.timers.setInterval(async () => {
             if (!VNEDU.features.autoSolve || isAutoRunningScorm || isAutoSteppingSlide) return;
+            if (VNEDU.license && !VNEDU.license.isLicensed()) return;
             const sid = getActiveStorylineSlideId();
             if (sid && !autoSolvedSlides.has(sid)) {
                 isAutoSteppingSlide = true;
@@ -1066,6 +1070,7 @@
             const d = ev.data;
             if (!d || typeof d !== 'object') return;
             if (d.type === 'VNEDU_SCORM_CMD') {
+                if (VNEDU.license && !VNEDU.license.isLicensed()) return;
                 if (typeof d.autoNextQuestion === 'boolean') VNEDU.features.autoNextQuestion = d.autoNextQuestion;
                 if (typeof d.autoSubmit === 'boolean') VNEDU.features.autoSubmit = d.autoSubmit;
                 if (typeof d.autoFill === 'boolean') VNEDU.features.autoFill = d.autoFill;

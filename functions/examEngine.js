@@ -520,6 +520,10 @@
     }
 
     async function advanceCurrentQuestion() {
+        if (VNEDU.license && !VNEDU.license.isLicensed()) {
+            VNEDU.license.showLicenseModal?.('Vui lòng kích hoạt Key YANZ-VNEDU để sử dụng!');
+            return false;
+        }
         const wrappers = Array.from(document.querySelectorAll('.question-wrapper[id^="question-"]'));
         if (wrappers.length > 0) {
             const adv = advanceToNextExamQuestion();
@@ -553,6 +557,10 @@
 
     /* 4. SOLVE ONE OR ALL QUESTIONS ON ACTIVE PAGE */
     async function solveVisibleQuestions(forceAll = false) {
+        if (VNEDU.license && !VNEDU.license.isLicensed()) {
+            VNEDU.license.showLicenseModal?.('Vui lòng kích hoạt Key YANZ-VNEDU để giải bài!');
+            return 0;
+        }
         if (isRunningBatch) return 0;
         isRunningBatch = true;
         let solvedCount = 0;
@@ -650,6 +658,7 @@
     if (VNEDU.isTopFrame) {
         VNEDU.timers.setInterval(() => {
             if (!VNEDU.features.autoSolve || isRunningBatch) return;
+            if (VNEDU.license && !VNEDU.license.isLicensed()) return;
             const wrappers = document.querySelectorAll('.question-wrapper[id^="question-"]');
             if (wrappers.length > 0) {
                 const hasUnfilled = Array.from(wrappers).some(w => !filledQuestionIds.has(w.id));

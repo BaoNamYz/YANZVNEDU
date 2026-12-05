@@ -1,5 +1,4 @@
 import json
-import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -7,12 +6,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 PARENT_DIR = ROOT.parent
 VERSION_FILE = ROOT / 'VERSION.txt'
+OBF_HELPER = PARENT_DIR / 'YANZIOE' / 'obfuscate_helper.js'
 
-VERSION = VERSION_FILE.read_text(encoding='utf-8').strip() if VERSION_FILE.exists() else '1.0.0'
-print(f"=== Building YANZVNEDU v{VERSION} (vnEdu LMS: SCORM Storyline + COC Exam + Video Skip + Mobile Bookmarklet) ===")
+VERSION = VERSION_FILE.read_text(encoding='utf-8').strip() if VERSION_FILE.exists() else '1.0.8'
+print(f"=== Building YANZVNEDU VIP v{VERSION} (Ed25519 + HWID CoKey • SCORM Tier 0 • COC Exam • Video Skip • Mobile) ===")
 
 MODULES = [
     'utils/utils.js',
+    'functions/licenseGate.js',
     'functions/mathCas.js',
     'functions/questionSolver.js',
     'functions/scormEngine.js',
@@ -33,12 +34,14 @@ raw_bundle = "\n\n".join(bundled_parts).replace(
     "})(__yanz_vnedu_scope);"
 )
 
-bundle_code = f"""/* YANZVNEDU v{VERSION} - VNPT vnEdu LMS Auto-Solver & Video Skip */
+bundle_code = f"""/* YANZVNEDU VIP v{VERSION} - VNPT vnEdu LMS Auto-Solver & Video Skip (YanzBn Shop Ed25519 + HWID) */
 (function() {{
     const _w = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
     const _sym = Symbol.for('yanz.vnedu.core');
     if (_w[_sym]) {{
         try {{
+            const lic = document.getElementById('yanzvnedu-license-modal');
+            if (lic) {{ lic.style.display = ''; return; }}
             const m = document.getElementById('yanzvnedu-menu');
             if (m) m.classList.add('open');
         }} catch (e) {{}}
@@ -64,7 +67,6 @@ def compact_js_safe(code: str) -> str:
             out.append(s)
         else:
             out.append(s if s else '')
-        # Track unescaped backticks (outside single/double quoted strings on the line)
         in_sq = False
         in_dq = False
         esc = False
@@ -88,65 +90,93 @@ def compact_js_safe(code: str) -> str:
     return "\n".join(out) + "\n"
 
 
-# 1. Standalone JS bundle + compact mobile JS (yanzvnedu.min.js)
+def run_node_check(path: Path):
+    node_bin = shutil.which('node')
+    if not node_bin:
+        return
+    chk = subprocess.run([node_bin, '--check', str(path)], capture_output=True, text=True)
+    if chk.returncode != 0:
+        raise RuntimeError(f"Syntax check failed on {path.name}:\n{chk.stderr}")
+
+
+def obfuscate_js(in_path: Path, out_path: Path, mode: str = 'main') -> bool:
+    node_bin = shutil.which('node')
+    if not node_bin or not OBF_HELPER.exists():
+        return False
+    res = subprocess.run([node_bin, str(OBF_HELPER), mode, str(in_path), str(out_path)], capture_output=True, text=True)
+    if res.returncode != 0:
+        raise RuntimeError(f"Obfuscation failed for {in_path.name}:\n{res.stderr}\n{res.stdout}")
+    run_node_check(out_path)
+    return True
+
+
+# 1. Dev / E2E JS bundle + compact mobile JS
 dist_js = ROOT / 'YANZVNEDU.js'
 dist_js.write_text(bundle_code, encoding='utf-8')
+run_node_check(dist_js)
 print(f"[OK] Generated {dist_js.name} ({len(bundle_code)} bytes)")
 
 min_code = compact_js_safe(bundle_code)
 dist_min = ROOT / 'yanzvnedu.min.js'
 dist_min.write_text(min_code, encoding='utf-8')
-node_bin = shutil.which('node')
-if node_bin:
-    chk = subprocess.run([node_bin, '--check', str(dist_min)], capture_output=True, text=True)
-    if chk.returncode != 0:
-        raise RuntimeError(f"Syntax check failed on {dist_min.name}:\n{chk.stderr}")
+run_node_check(dist_min)
 print(f"[OK] Generated {dist_min.name} ({len(min_code)} bytes)")
 
-# 1B. Mobile Bookmarklet 1-line code file (like YANZKHAN)
+# 1B. Obfuscated CoKey bundle for YanzBn Shop production release
+dist_cokey = ROOT / 'yanzvneduCoKey.js'
+if obfuscate_js(dist_js, dist_cokey, 'main'):
+    cokey_code = dist_cokey.read_text(encoding='utf-8')
+    print(f"[OK] Generated obfuscated {dist_cokey.name} ({len(cokey_code)} bytes)")
+else:
+    cokey_code = min_code
+    dist_cokey.write_text(cokey_code, encoding='utf-8')
+    print(f"[WARN] Obfuscator not found; wrote compact {dist_cokey.name} ({len(cokey_code)} bytes)")
+
+# 1C. Mobile Bookmarklet 1-line code file (loads live obfuscated CoKey directly from YanzBn Shop!)
 MOBILE_GUIDE = f"""=========================================================
-CODE JAVASCRIPT DAN TREN DIEN THOAI - YANZVNEDU v{VERSION}
+CODE JAVASCRIPT DAN TREN DIEN THOAI - YANZVNEDU VIP v{VERSION}
 (Dung cho Chrome / Safari / Coc Coc / Kiwi / Via Mobile & F12 PC)
+Shop Key & Reset HWID: https://yanzbnshop.onrender.com
 =========================================================
 
-[CODE 1 DONG - COPY DONG NAY DE DAN] (jsDelivr tag v{VERSION} nhanh o VN + tu dong du phong GitHub Raw, dung void() chuan Safari/Chrome DT):
-javascript:void(fetch('https://cdn.jsdelivr.net/gh/BaoNamYz/YANZVNEDU@v{VERSION}/yanzvnedu.min.js').catch(()=>fetch('https://raw.githubusercontent.com/BaoNamYz/YANZVNEDU/main/yanzvnedu.min.js?t='+Date.now())).then(r=>r.text()).then(t=>(0,eval)(t)))
+[CODE 1 DONG VIP - COPY DONG NAY DE DAN] (Tu dong nap ban CoKey moi nhat tu YanzBn Shop):
+javascript:void(fetch('https://yanzbnshop.onrender.com/api/v1/yanzvnedu/cokey.js').then(r=>r.text()).then(t=>(0,eval)(t)))
 
-[CODE DU PHONG NGAN GON] (GitHub Raw):
-javascript:void(fetch('https://raw.githubusercontent.com/BaoNamYz/YANZVNEDU/main/yanzvnedu.min.js?t='+Date.now()).then(r=>r.text()).then(t=>(0,eval)(t)))
+[CODE DU PHONG] (Neu can link alias):
+javascript:void(fetch('https://yanzbnshop.onrender.com/api/v1/yanzvnedu/loader.js').then(r=>r.text()).then(t=>(0,eval)(t)))
 
 ---------------------------------------------------------
-CACH DUNG TREN DIEN THOAI (ANDROID / IPHONE):
+CACH KICH HOAT KEY & DUNG TREN DIEN THOAI (ANDROID / IPHONE):
 
 * Cach A — Luu Bookmark (KHUYEN DUNG, bam 1 phat la chay):
   1. Mo trinh duyet (Chrome / Safari / Coc Coc) -> tao dau trang (Bookmark) bat ky.
   2. Bam Sua (Edit) dau trang do:
      - Ten: YANZVNEDU
-     - URL / Dia chi: Dan 1 dong code `javascript:fetch(...)` o tren -> bam Luu.
-  3. Dang nhap vao https://thptduongdong.lms.vnedu.vn/ va mo bai hoc / de thi.
-  4. Cham vao thanh dia chi web, go chu: YANZVNEDU -> bam vao dau trang hien ra ben duoi.
-  5. Nut "YANZVNEDU v{VERSION}" se hien goc phai tren! (Keo tha bang ngon tay duoc).
+     - URL / Dia chi: Dan 1 dong code `javascript:void(fetch(...))` o tren -> bam Luu.
+  3. Dang nhap vao https://thptduongdong.lms.vnedu.vn/ (hoac trang *.lms.vnedu.vn cua truong) va mo bai hoc / de thi.
+  4. Cham thanh dia chi web, go chu: YANZVNEDU -> bam vao dau trang hien ra ben duoi.
+  5. Nhap Key dang `YANZ-VNEDU-XXXX-XXXX-XXXX` mua tai https://yanzbnshop.onrender.com/#shop-keys -> bam "Kich Hoat Ngay"!
+  6. Sau khi kich hoat thanh cong, menu YANZVNEDU VIP v{VERSION} se tu mo ngay tren man hinh.
 
 * Cach B — Dan truc tiep vao thanh dia chi:
-  1. Mo trang bai hoc vnEdu -> cham thanh dia chi web -> dan dong code o tren.
-  2. Luu y: Chrome/Safari thuong tu xoa chu "javascript:" o dau khi dan -> go bo sung lai chu `javascript:` o dau dong roi bam Di / Enter.
+  1. Mo trang bai hoc vnEdu -> cham thanh dia chi -> dan dong code o tren.
+  2. Neu trinh duyet tu xoa chu `javascript:` o dau dong, go bo sung lai `javascript:` roi bam Di / Enter.
 
 * Cach C — Chay full SCORM ben trong iframe tren dien thoai Android:
-  - Dung trinh duyet Kiwi Browser / Mises Browser / Lemur Browser -> cai thu muc `YANZVNEDU_Extension` hoac Tampermonkey + `YANZVNEDU.user.js` -> giai SCORM Tier 0 tung cau y nhu tren PC.
-  - Neu dung Bookmarklet (Cach A/B): De thi COC + Video/Slide/PDF + bo qua SCORM 100% hoat dong ngay tren trang chinh!
+  - Dung trinh duyet Kiwi Browser / Mises Browser / Lemur Browser -> cai thu muc `YANZVNEDU_Extension_CoKey` hoac Tampermonkey + `YANZVNEDU_CoKey.user.js` -> giai SCORM Tier 0 tung cau y nhu PC!
 =========================================================
 """
 mobile_txt = ROOT / 'CODE_DAN_DIEN_THOAI.txt'
 mobile_txt.write_text(MOBILE_GUIDE, encoding='utf-8')
 print(f"[OK] Generated {mobile_txt.name}")
 
-# 2. Tampermonkey / Violentmonkey Userscript
+# 2. Tampermonkey / Violentmonkey Userscripts (dev + obfuscated CoKey)
 USERSCRIPT_HEADER = f"""// ==UserScript==
-// @name         YANZVNEDU v{VERSION} - vnEdu LMS Auto-Solver & Video Skip
-// @namespace    https://github.com/BaoNamYz/YANZVNEDU
+// @name         YANZVNEDU VIP v{VERSION} - vnEdu LMS Auto-Solver & Video Skip
+// @namespace    https://yanzbnshop.onrender.com/
 // @version      {VERSION}
-// @description  Hỗ trợ học tập & giải bài toàn diện trên *.lms.vnedu.vn (Toán THPT CTGDPT 2018, SCORM Articulate Storyline Tier 0 100%, COC Exam 9 dạng, Bỏ qua Video/Audio/Slide/PDF, Multi-AI Vision 2-Pass)
-// @author       BaoNamYz
+// @description  Hỗ trợ học tập & giải bài toàn diện trên *.lms.vnedu.vn (SCORM Storyline Tier 0 100%, COC Exam 9 dạng, Bỏ qua Video/Audio/Slide/PDF, Multi-AI Vision 2-Pass, Bản quyền Ed25519 + HWID)
+// @author       YanzBn Shop (BaoNamYz)
 // @match        *://*.lms.vnedu.vn/*
 // @match        *://*.vnedu.vn/*
 // @run-at       document-start
@@ -154,6 +184,7 @@ USERSCRIPT_HEADER = f"""// ==UserScript==
 // @grant        GM_xmlhttpRequest
 // @grant        GM_setValue
 // @grant        GM_getValue
+// @connect      yanzbnshop.onrender.com
 // @connect      lms.vnedu.vn
 // @connect      edu-lms.lms.vnedu.vn
 // @connect      generativelanguage.googleapis.com
@@ -169,7 +200,9 @@ USERSCRIPT_HEADER = f"""// ==UserScript==
 """
 dist_user = ROOT / 'YANZVNEDU.user.js'
 dist_user.write_text(USERSCRIPT_HEADER + bundle_code, encoding='utf-8')
-print(f"[OK] Generated {dist_user.name}")
+dist_user_cokey = ROOT / 'YANZVNEDU_CoKey.user.js'
+dist_user_cokey.write_text(USERSCRIPT_HEADER + cokey_code, encoding='utf-8')
+print(f"[OK] Generated {dist_user.name} & {dist_user_cokey.name}")
 
 # 3. Chrome / Edge / CocCoc MV3 Extension (CSP-Free Proxy + Cross-Origin Storage + all_frames MAIN world)
 BRIDGE_JS = """/* YANZVNEDU Extension Bridge (ISOLATED World) */
@@ -268,11 +301,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 });
 """
 
-ext_dir = ROOT / 'YANZVNEDU_Extension'
-ext_dir.mkdir(parents=True, exist_ok=True)
 manifest = {
     "manifest_version": 3,
-    "name": f"YANZVNEDU v{VERSION} - vnEdu LMS Tool",
+    "name": f"YANZVNEDU VIP v{VERSION} - vnEdu LMS Tool",
     "version": VERSION,
     "description": "Giải bài Toán/Lý/Hóa/Anh trên *.lms.vnedu.vn (SCORM Storyline Tier 0 100%, COC Exam 9 dạng, Bỏ qua Video/Slide/PDF, Multi-AI 2-Pass)",
     "permissions": ["storage"],
@@ -296,6 +327,7 @@ manifest = {
     "host_permissions": [
         "*://*.lms.vnedu.vn/*",
         "*://*.vnedu.vn/*",
+        "https://yanzbnshop.onrender.com/*",
         "https://generativelanguage.googleapis.com/*",
         "https://api.groq.com/*",
         "https://openrouter.ai/*",
@@ -305,28 +337,48 @@ manifest = {
         "https://*/*"
     ]
 }
+
+# 3A. Dev Extension
+ext_dir = ROOT / 'YANZVNEDU_Extension'
+ext_dir.mkdir(parents=True, exist_ok=True)
 (ext_dir / 'manifest.json').write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding='utf-8')
 (ext_dir / 'bridge.js').write_text(BRIDGE_JS, encoding='utf-8')
 (ext_dir / 'background.js').write_text(BACKGROUND_JS, encoding='utf-8')
 (ext_dir / 'content.js').write_text(bundle_code, encoding='utf-8')
-print(f"[OK] Generated MV3 Extension in {ext_dir.name}/")
+print(f"[OK] Generated Dev MV3 Extension in {ext_dir.name}/")
 
-# 4. Unpacked release folder in parent directory (auto-clean old versions)
+# 3B. Obfuscated CoKey Extension
+ext_cokey_dir = ROOT / 'YANZVNEDU_Extension_CoKey'
+ext_cokey_dir.mkdir(parents=True, exist_ok=True)
+(ext_cokey_dir / 'manifest.json').write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding='utf-8')
+tmp_bridge = ext_cokey_dir / '_bridge_raw.js'
+tmp_bg = ext_cokey_dir / '_bg_raw.js'
+tmp_bridge.write_text(BRIDGE_JS, encoding='utf-8')
+tmp_bg.write_text(BACKGROUND_JS, encoding='utf-8')
+if not obfuscate_js(tmp_bridge, ext_cokey_dir / 'bridge.js', 'worker'):
+    shutil.copy2(tmp_bridge, ext_cokey_dir / 'bridge.js')
+if not obfuscate_js(tmp_bg, ext_cokey_dir / 'background.js', 'worker'):
+    shutil.copy2(tmp_bg, ext_cokey_dir / 'background.js')
+tmp_bridge.unlink(missing_ok=True)
+tmp_bg.unlink(missing_ok=True)
+(ext_cokey_dir / 'content.js').write_text(cokey_code, encoding='utf-8')
+print(f"[OK] Generated Obfuscated MV3 Extension in {ext_cokey_dir.name}/")
+
+# 4. Unpacked CoKey release folder in parent directory (auto-clean old versions)
 for old_rel in PARENT_DIR.glob("YANZVNEDU_v*"):
-    if old_rel.is_dir() and old_rel.name != f"YANZVNEDU_v{VERSION}":
+    if old_rel.is_dir() and old_rel.name != f"YANZVNEDU_v{VERSION}_CoKey":
         shutil.rmtree(old_rel, ignore_errors=True)
 
-rel_dir = PARENT_DIR / f"YANZVNEDU_v{VERSION}"
+rel_dir = PARENT_DIR / f"YANZVNEDU_v{VERSION}_CoKey"
 if rel_dir.exists():
     shutil.rmtree(rel_dir)
 rel_dir.mkdir(parents=True, exist_ok=True)
-shutil.copytree(ext_dir, rel_dir / 'YANZVNEDU_Extension')
-shutil.copy2(dist_js, rel_dir / 'YANZVNEDU.js')
-shutil.copy2(dist_min, rel_dir / 'yanzvnedu.min.js')
-shutil.copy2(dist_user, rel_dir / 'YANZVNEDU.user.js')
+shutil.copytree(ext_cokey_dir, rel_dir / 'YANZVNEDU_Extension_CoKey')
+shutil.copy2(dist_cokey, rel_dir / 'yanzvneduCoKey.js')
+shutil.copy2(dist_user_cokey, rel_dir / 'YANZVNEDU_CoKey.user.js')
 shutil.copy2(mobile_txt, rel_dir / 'CODE_DAN_DIEN_THOAI.txt')
 guide = ROOT / 'HUONG_DAN_CAI_DAT.txt'
 if guide.exists():
-    shutil.copy2(guide, rel_dir / 'HUONG_DAN_CAI_DAT.txt')
-print(f"[OK] Packaged unpacked release folder: {rel_dir}")
-print(f"🎉 Build completed successfully for YANZVNEDU v{VERSION}!")
+    shutil.copy2(guide, rel_dir / 'HUONG_DAN_CAI_DAT_CoKey.txt')
+print(f"[OK] Packaged unpacked CoKey release folder: {rel_dir}")
+print(f"🎉 Build completed successfully for YANZVNEDU VIP v{VERSION}!")

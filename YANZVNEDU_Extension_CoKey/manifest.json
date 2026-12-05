@@ -1,0 +1,50 @@
+{
+  "manifest_version": 3,
+  "name": "YANZVNEDU VIP v1.0.8 - vnEdu LMS Tool",
+  "version": "1.0.8",
+  "description": "Giải bài Toán/Lý/Hóa/Anh trên *.lms.vnedu.vn (SCORM Storyline Tier 0 100%, COC Exam 9 dạng, Bỏ qua Video/Slide/PDF, Multi-AI 2-Pass)",
+  "permissions": [
+    "storage"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.lms.vnedu.vn/*",
+        "*://*.vnedu.vn/*"
+      ],
+      "js": [
+        "bridge.js"
+      ],
+      "run_at": "document_start",
+      "world": "ISOLATED",
+      "all_frames": true
+    },
+    {
+      "matches": [
+        "*://*.lms.vnedu.vn/*",
+        "*://*.vnedu.vn/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": true
+    }
+  ],
+  "host_permissions": [
+    "*://*.lms.vnedu.vn/*",
+    "*://*.vnedu.vn/*",
+    "https://yanzbnshop.onrender.com/*",
+    "https://generativelanguage.googleapis.com/*",
+    "https://api.groq.com/*",
+    "https://openrouter.ai/*",
+    "https://api.deepseek.com/*",
+    "https://api.cerebras.ai/*",
+    "https://integrate.api.nvidia.com/*",
+    "https://*/*"
+  ]
+}

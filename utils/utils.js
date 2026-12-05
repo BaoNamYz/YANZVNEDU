@@ -425,7 +425,7 @@
     const savedCfg = loadSavedConfig() || {};
 
     const vneduState = {
-        version: '1.0.7',
+        version: '1.0.8',
         isLiveOrigin,
         isTopFrame,
         isScormHost,
@@ -456,6 +456,7 @@
             storageSet
         },
         state: {
+            licensed: !isLiveOrigin,
             isSolving: false,
             lastEngine: isScormHost ? 'SCORM Storyline' : 'Đang quét...',
             jwtToken: '',

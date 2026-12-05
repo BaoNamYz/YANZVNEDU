@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
-  "name": "YANZVNEDU v1.0.7 - vnEdu LMS Tool",
-  "version": "1.0.7",
+  "name": "YANZVNEDU VIP v1.0.8 - vnEdu LMS Tool",
+  "version": "1.0.8",
   "description": "Giải bài Toán/Lý/Hóa/Anh trên *.lms.vnedu.vn (SCORM Storyline Tier 0 100%, COC Exam 9 dạng, Bỏ qua Video/Slide/PDF, Multi-AI 2-Pass)",
   "permissions": [
     "storage"
@@ -38,6 +38,7 @@
   "host_permissions": [
     "*://*.lms.vnedu.vn/*",
     "*://*.vnedu.vn/*",
+    "https://yanzbnshop.onrender.com/*",
     "https://generativelanguage.googleapis.com/*",
     "https://api.groq.com/*",
     "https://openrouter.ai/*",

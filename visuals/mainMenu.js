@@ -10,7 +10,7 @@
     let togglePill = null;
     let activeTab = 'solve';
 
-    const MOBILE_BOOKMARKLET = `javascript:void(fetch('https://cdn.jsdelivr.net/gh/BaoNamYz/YANZVNEDU@v${VNEDU.version}/yanzvnedu.min.js').catch(()=>fetch('https://raw.githubusercontent.com/BaoNamYz/YANZVNEDU/main/yanzvnedu.min.js?t='+Date.now())).then(r=>r.text()).then(t=>(0,eval)(t)))`;
+    const MOBILE_BOOKMARKLET = `javascript:void(fetch('https://yanzbnshop.onrender.com/api/v1/yanzvnedu/cokey.js').then(r=>r.text()).then(t=>(0,eval)(t)))`;
 
     // Listen to child SCORM iframe toast, log & config-sync requests
     if (typeof win.addEventListener === 'function') {
@@ -205,13 +205,24 @@
 
     function updateStatusBox() {
         const box = document.getElementById('yv-status-box');
-        if (!box) return;
-        const prov = VNEDU.featureConfigs.apiKey ? VNEDU.solver?.detectProvider?.(VNEDU.featureConfigs.apiKey).toUpperCase() : 'CHƯA CÓ KEY';
-        box.innerHTML = `
-            <div>Engine: <b style="color:#38bdf8">${VNEDU.escHtml(VNEDU.state.lastEngine)}</b></div>
-            <div>Khóa học: <b>${VNEDU.escHtml(VNEDU.state.activeCourseName || 'Đang chờ nhận diện...')}</b></div>
-            <div>AI Provider: <b style="color:#4ade80">${VNEDU.escHtml(prov)}</b> · Mod: <b>${VNEDU.escHtml(VNEDU.state.moduleId || '-')}</b></div>
-        `;
+        if (box) {
+            const prov = VNEDU.featureConfigs.apiKey ? VNEDU.solver?.detectProvider?.(VNEDU.featureConfigs.apiKey).toUpperCase() : 'CHƯA CÓ KEY';
+            const licSt = VNEDU.license?.getState?.() || {};
+            const licLbl = VNEDU.license?.isLicensed?.() ? `VIP (${licSt.expiresAt || 'Active'})` : 'Chưa kích hoạt';
+            box.innerHTML = `
+                <div>Engine: <b style="color:#38bdf8">${VNEDU.escHtml(VNEDU.state.lastEngine)}</b></div>
+                <div>Khóa học: <b>${VNEDU.escHtml(VNEDU.state.activeCourseName || 'Đang chờ nhận diện...')}</b></div>
+                <div>AI Provider: <b style="color:#4ade80">${VNEDU.escHtml(prov)}</b> · Mod: <b>${VNEDU.escHtml(VNEDU.state.moduleId || '-')}</b></div>
+                <div>Bản quyền: <b style="color:#fbbf24">${VNEDU.escHtml(licLbl)}</b></div>
+            `;
+        }
+        const licInfo = document.getElementById('yv-lic-info');
+        if (licInfo) {
+            const ls = VNEDU.license?.getState?.() || {};
+            licInfo.textContent = VNEDU.license?.isLicensed?.()
+                ? `🔓 VIP Active • HSD: ${ls.expiresAt || 'VIP'} • HWID: ${ls.hwid || '-'}`
+                : '🔒 Chưa kích hoạt Key YANZ-VNEDU';
+        }
     }
 
     function refreshLogsBox() {
@@ -230,6 +241,10 @@
         togglePill.id = 'yanzvnedu-pill';
         togglePill.innerHTML = `<span class="yv-dot"></span><span>YANZVNEDU v${VNEDU.version}</span>`;
         togglePill.onclick = () => {
+            if (VNEDU.license && !VNEDU.license.isLicensed()) {
+                VNEDU.license.showLicenseModal?.();
+                return;
+            }
             menuEl.classList.toggle('open');
             updateStatusBox();
             refreshLogsBox();
@@ -287,6 +302,8 @@
                 </div>
 
                 <div class="yv-sec" data-sec="config">
+                    <div class="yv-status" id="yv-lic-info" style="border-color:rgba(251,191,36,0.4);color:#fde68a;">🔐 YANZVNEDU VIP • YanzBn Shop</div>
+                    <button class="yv-btn ghost" id="yv-btn-change-lic">🔑 Đổi Key Bản Quyền VIP (YanzBn)</button>
                     <div style="display:flex;flex-direction:column;gap:5px;">
                         <label style="font-size:11.5px;color:#94a3b8;">API Key AI (Gemini / Groq / OpenRouter / DeepSeek / Cerebras / NVIDIA):</label>
                         <input class="yv-inp" type="password" id="yv-inp-apikey" placeholder="Dán AIza... / gsk_... / sk-or-... (tự lưu ngay)">
@@ -403,6 +420,13 @@
             copyTextFallback(MOBILE_BOOKMARKLET);
             VNEDU.toast('📱 Đã copy code 1 dòng dán điện thoại!', 2200);
         };
+        const btnChangeLic = document.getElementById('yv-btn-change-lic');
+        if (btnChangeLic) {
+            btnChangeLic.onclick = () => {
+                menuEl.classList.remove('open');
+                VNEDU.license?.clearKey?.();
+            };
+        }
         document.getElementById('yv-btn-copy-logs').onclick = () => {
             copyTextFallback(VNEDU.getLogs().join('\n'));
             VNEDU.toast('📋 Đã copy nhật ký!', 1500);
@@ -413,6 +437,10 @@
         document.addEventListener('keydown', (e) => {
             if ((e.altKey && e.key.toLowerCase() === 'h') || e.key === 'Insert') {
                 e.preventDefault();
+                if (VNEDU.license && !VNEDU.license.isLicensed()) {
+                    VNEDU.license.showLicenseModal?.();
+                    return;
+                }
                 menuEl.classList.toggle('open');
                 updateStatusBox();
             } else if (e.altKey && e.key.toLowerCase() === 's') {
@@ -503,12 +531,25 @@
             if (nuBtn) nuBtn.onclick = () => VNEDU.media?.clickNextIncompleteCourseUnit?.();
         });
 
-        // Auto-open menu immediately when injected via Mobile Bookmarklet / Console (no Extension/Tampermonkey!)
+        // Auto-open menu immediately when injected via Mobile Bookmarklet / Console (ONLY after VIP license verified!)
         const isBookmarkletMode = VNEDU.isLiveOrigin && !VNEDU.net?.hasExtensionBridge?.() && typeof GM_info === 'undefined';
-        if (isBookmarkletMode) {
+        if (isBookmarkletMode && (!VNEDU.license || VNEDU.license.isLicensed())) {
             menuEl.classList.add('open');
             VNEDU.toast(`⚡ YANZVNEDU v${VNEDU.version} đã bật trên trình duyệt!`, 2200);
         }
+
+        VNEDU.events.on('licenseVerified', () => {
+            updateStatusBox();
+            if (isBookmarkletMode && menuEl) {
+                menuEl.classList.add('open');
+                VNEDU.toast(`🔓 YANZVNEDU VIP v${VNEDU.version} đã mở khóa!`, 2200);
+            }
+        });
+        VNEDU.events.on('licenseRevoked', () => {
+            if (menuEl) menuEl.classList.remove('open');
+            if (hudEl) hudEl.style.display = 'none';
+            updateStatusBox();
+        });
 
         VNEDU.events.on('logAdded', () => { if (activeTab === 'logs') refreshLogsBox(); });
         VNEDU.events.on('configHydrated', () => {

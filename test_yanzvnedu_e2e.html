@@ -7,7 +7,12 @@
 <body>
     <div id="log" style="font-family:monospace;white-space:pre-wrap;"></div>
     <div id="sandbox"></div>
-    <script src="./YANZVNEDU.js"></script>
+    <script>
+        (function () {
+            const b = new URLSearchParams(location.search).get('bundle') || 'YANZVNEDU.js';
+            document.write('<script src="./' + b.replace(/[^a-zA-Z0-9._-]/g, '') + '"><\/script>');
+        })();
+    </script>
     <script>
         const logEl = document.getElementById('log');
         let passCount = 0, failCount = 0;
@@ -545,7 +550,24 @@
                     res26A?.slides?.[0]?.label === '1,23' && res26B?.slides?.[0]?.label === '9,99' &&
                     hudZ26 > menuZ26 && bm26.startsWith('javascript:void(') && bm26.includes('(0,eval)'));
 
-                const allPassed = failCount === 0 && passCount >= 26;
+                // 27. Ed25519 + HWID License Gate (RFC 8032 test vector, bad-sig rejection, anchor lock, clearKey lock)
+                const lic27 = window.VNEDU.license;
+                const hwid27 = await lic27.getHardwareHwid();
+                // RFC 8032 §7.1 official test vector #1 (empty message) verifies our pure-JS Ed25519 curve math
+                const rfcPk = 'd75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a';
+                const rfcSig = 'e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b';
+                const rfcOk = lic27.verifyEd25519(rfcSig, '', rfcPk);
+                const badSigRejected = !lic27.verifyEd25519('aa'.repeat(64), 'YVNEDU1|YANZ-VNEDU-TEST|' + hwid27 + '|n|1|Vĩnh viễn');
+                const wrongAnchorRejected = !lic27.verifySeal('0000000000000000', true);
+                const strictUnsealedRejected = !lic27.verifySeal('93e7d590b85d867a', true);
+                await lic27.clearKey();
+                const lockedAfterClear = !lic27.isLicensed();
+                window.VNEDU.state.licensed = true;
+                log('27. Ed25519 + HWID License Gate (RFC 8032 math, bad sig reject, anchor check, strictLive lock & clearKey)',
+                    /^VNEDU-[0-9A-F]{28}$/.test(hwid27) && rfcOk === true && badSigRejected === true &&
+                    wrongAnchorRejected === true && strictUnsealedRejected === true && lockedAfterClear === true);
+
+                const allPassed = failCount === 0 && passCount >= 27;
                 document.title = allPassed ? 'YANZVNEDU_E2E_PASSED' : 'YANZVNEDU_E2E_FAILED';
                 log(`\nSUMMARY: ${passCount} PASSED, ${failCount} FAILS. STATUS: ${document.title}`, allPassed);
             } catch (err) {
